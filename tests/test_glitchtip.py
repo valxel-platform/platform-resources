@@ -117,3 +117,16 @@ def test_everything_validates_against_openchoreos_schemas():
     schemas = _crd_schemas()
     for doc in docs():
         jsonschema.validate(doc, _plain(schemas[doc["kind"]]))
+
+
+def test_a_workspaces_glitchtip_names_the_products_that_share_it():
+    d = render.render("acme-errors", "errors.acme.valxel.dev", "errors@acme.valxel.dev", ["staging", "production"],
+                      shared_by=["farm", "SHOP"])
+    assert all(x["spec"]["owner"]["projectName"] == "acme-errors" for x in d)
+    components = [x for x in d if x["kind"] == "Component"]
+    assert {c["metadata"]["annotations"]["valxel.io/shared-by"] for c in components} == {"FARM,SHOP"}
+    assert "shared by FARM, SHOP" in components[0]["metadata"]["annotations"]["openchoreo.dev/description"]
+    # A product's own names nobody else.
+    assert "valxel.io/shared-by" not in [x for x in docs() if x["kind"] == "Component"][0]["metadata"]["annotations"]
+    with pytest.raises(ValueError, match="product ids"):
+        render.render("acme-errors", "errors.acme.valxel.dev", "e@acme.valxel.dev", ["dev"], shared_by=["not a product"])
