@@ -5,8 +5,17 @@ Where a product's error reports must stay in its own account and region (sdlc-go
 instead of Sentry's SaaS. GlitchTip accepts the Sentry SDKs the templates already use, so a
 component only needs a different `SENTRY_DSN`.
 
-`render.py` writes the OpenChoreo resources for one product, in its own project, so GlitchTip runs
-in each environment's own AWS account (product.yaml `runtime.aws`):
+It runs one of two ways:
+
+- **A product's own**, in the product's OpenChoreo project, so it runs in each environment's own
+  account and region. Required for payments and data in India, which always have clusters of their
+  own.
+- **A workspace's**, shared per environment by the products that share the workspace's clusters:
+  one GlitchTip in the workspace's own OpenChoreo project (`--project <workspace>-errors
+  --shared-by PAY,FARM`), and inside it one organization per product. The products' reports stay
+  apart by organization, and GlitchTip's own members and teams decide who sees each.
+
+`render.py` writes the OpenChoreo resources either way:
 
 | | |
 | --- | --- |
@@ -37,9 +46,12 @@ Both run `glitchtip/glitchtip` (pinned in `render.py`) through `start.sh`, which
 3. Point the domain at the `glitchtip` endpoint, and create the first admin (sign-up is off):
    `./manage.py createsuperuser` in the `glitchtip` container.
 
-4. In GlitchTip: an organization for the product, and one project per component, named after the
+4. In GlitchTip: an organization for the product (for a workspace's, one per product sharing it,
+   named by the product id in lower case, `apx`), and one project per component, named after the
    component (`apx-ledger-api`): the SDLC tool maps issues to components by project name. Give each
-   component its project's DSN as `SENTRY_DSN` (a SecretReference bound in its workload).
+   component its project's DSN as `SENTRY_DSN` (a SecretReference bound in its workload). In the
+   product's `product.yaml`, `runtime.error_tracking` names the GlitchTip (`url`) and, for a
+   workspace's, its organization (`organization`); the tool's trace links open its issues there.
 
 5. Alerts to the SDLC tool: in each project, an alert with a webhook recipient
    `https://<tool>/api/signals/glitchtip/<PRODUCT ID>?token=<token>` (the tool shows the token for

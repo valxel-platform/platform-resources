@@ -1,11 +1,18 @@
-"""Writes the OpenChoreo resources for one product's GlitchTip (self-hosted error tracking).
+"""Writes the OpenChoreo resources for a GlitchTip (self-hosted error tracking).
 
     python3 observability/glitchtip/render.py --project emr --domain errors.emr.valxel.dev \
         --from-email errors@emr.valxel.dev --environments dev,staging,production > glitchtip-emr.yaml
 
-One GlitchTip per product, in the product's own OpenChoreo project, so it runs in each
-environment's own AWS account and region, next to the data its error reports describe
-(sdlc-governance platform/error-tracking.yaml). It is:
+Two ways to run it (sdlc-governance platform/error-tracking.yaml decides which a product may use):
+
+    a product's own    in the product's OpenChoreo project, so it runs in each environment's own
+                       account and region, next to the data its error reports describe: required
+                       for payments and data in India, which always have clusters of their own
+    a workspace's      `--shared-by PAY,FARM`: one GlitchTip per environment in the workspace's own
+                       project on its shared clusters, for the products that share them, each with
+                       an organization of its own in it (README)
+
+Either way it is:
 
     Resource glitchtip-db          PostgreSQL (postgres-crossplane): events, issues, the task queue
                                    and the cache; kept when unbound
@@ -31,9 +38,14 @@ SIZES = {"production": "medium"}  # everything else small
 
 
 def render(project: str, domain: str, from_email: str, environments: list[str], namespace: str = "default",
-           retention_days: int = 90) -> list[dict]:
+           retention_days: int = 90, shared_by: list[str] | None = None) -> list[dict]:
+    """`shared_by`: the products whose reports it takes, when it is a workspace's (in the
+    workspace's own project); empty for a product's own."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", project):
         raise ValueError(f"project {project!r} is not an OpenChoreo name")
+    shared = sorted({p.strip().upper() for p in (shared_by or []) if p.strip()})
+    if any(not re.fullmatch(r"[A-Z][A-Z0-9]{1,11}", p) for p in shared):
+        raise ValueError(f"shared_by {shared_by!r}: product ids, 2-12 capitals and digits")
     if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", domain):
         raise ValueError(f"domain {domain!r} is not a host name")
     owner = {"projectName": project}
@@ -58,7 +70,9 @@ def render(project: str, domain: str, from_email: str, environments: list[str], 
             "apiVersion": "openchoreo.dev/v1alpha1", "kind": "Component",
             "metadata": {"name": name, "namespace": namespace,
                          "annotations": {"openchoreo.dev/description":
-                                         "Self-hosted GlitchTip error tracking (Valxel platform)"}},
+                                         "Self-hosted GlitchTip error tracking (Valxel platform)"
+                                         + (f", shared by {', '.join(shared)}" if shared else ""),
+                                         **({"valxel.io/shared-by": ",".join(shared)} if shared else {})}},
             "spec": {"owner": owner, "componentType": {"kind": "ClusterComponentType", "name": "deployment/service"},
                      "autoDeploy": True},
         })
@@ -97,15 +111,17 @@ def render(project: str, domain: str, from_email: str, environments: list[str], 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--project", required=True, help="the product's OpenChoreo project")
+    p.add_argument("--project", required=True,
+                   help="the product's OpenChoreo project, or the workspace's for a shared one")
     p.add_argument("--domain", required=True, help="GlitchTip's public host, e.g. errors.emr.valxel.dev")
     p.add_argument("--from-email", required=True)
     p.add_argument("--environments", default="dev,staging,production")
     p.add_argument("--namespace", default="default")
     p.add_argument("--retention-days", type=int, default=90)
+    p.add_argument("--shared-by", default="", help="a workspace's GlitchTip: the products sharing it, PAY,FARM")
     a = p.parse_args(argv)
     docs = render(a.project, a.domain, a.from_email, [e for e in a.environments.split(",") if e], a.namespace,
-                  a.retention_days)
+                  a.retention_days, shared_by=[x for x in a.shared_by.split(",") if x])
     yaml.safe_dump_all(docs, sys.stdout, sort_keys=False)
     return 0
 

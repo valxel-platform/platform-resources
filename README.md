@@ -176,7 +176,8 @@ show in OpenChoreo as spans when the template instruments the AWS SDK.
 ## Self-hosted error tracking
 
 `observability/glitchtip/` runs GlitchTip in a product's own project, for products whose error
-reports must stay in their own account and region (payments, data in India). See its README.
+reports must stay in their own account and region (payments, data in India), or one per
+environment shared by a workspace's products, an organization each. See its README.
 
 ## Install on a data plane (once per product environment)
 
