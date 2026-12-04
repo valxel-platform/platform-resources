@@ -1,0 +1,23 @@
+# The composed resources as the provider reports them once AWS has finished: pass with --observed-resources to render a later reconcile, where the XR gets its outputs.
+apiVersion: rds.aws.m.upbound.io/v1beta1
+kind: Instance
+metadata:
+  name: mlflow-db
+  namespace: mlflow
+  annotations:
+    crossplane.io/composition-resource-name: instance
+spec:
+  forProvider:
+    identifier: vx-mlflow-db-b1a8f0a4
+status:
+  atProvider:
+    address: vx-mlflow-db-b1a8f0a4.c1a2b3c4d5e6.us-east-2.rds.amazonaws.com
+    resourceId: db-ABCDEFGHIJKLMNOPQRSTUVWXY1
+    masterUserSecret:
+    - secretArn: arn:aws:secretsmanager:us-east-2:111111111111:secret:rds!db-0a1b2c3d-AbCdEf
+      secretStatus: active
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Available
+    lastTransitionTime: "2026-12-03T00:00:00Z"

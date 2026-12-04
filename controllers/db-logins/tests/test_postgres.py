@@ -87,6 +87,74 @@ def test_identities_become_database_roles():
         cloud.principal_from_identity(az, {"status": {"roleName": "vx-1a2b"}})
 
 
+def test_on_rds_a_principal_is_a_login_role_with_rds_iam():
+    aws = cloud.Server("db.example", 5432, "mlflow", "aws-iam", "valxel_db_logins", region="us-east-1",
+                       master_secret="arn:aws:secretsmanager:us-east-1:111111111111:secret:rds!db-1")
+    p = cloud.principal_from_identity(aws, {"status": {"roleName": "vx-mlflow-1a2b3c4d",
+                                                       "roleArn": "arn:aws:iam::111111111111:role/vx-mlflow-1a2b3c4d"}})
+    assert (p.name, p.kind) == ("vx-mlflow-1a2b3c4d", "aws-iam")
+    sql = text(postgres.plan(login(kind="aws-iam", principal="vx-mlflow-1a2b3c4d")))
+    assert 'create role "vx-mlflow-1a2b3c4d" login' in sql and 'grant rds_iam to "vx-mlflow-1a2b3c4d"' in sql
+    assert "password" not in sql
+    with pytest.raises(cloud.NotReady):
+        cloud.principal_from_identity(aws, {"status": {}})
+
+
+def test_an_rds_configmap_names_its_master_secret_or_waits():
+    data = {"auth": "aws-iam", "host": "db.example", "database": "mlflow", "adminUser": "valxel_db_logins",
+            "region": "us-east-1", "masterSecretArn": "arn:aws:secretsmanager:us-east-1:1:secret:rds!db-1"}
+    s = cloud.server_from_configmap(data)
+    assert (s.region, s.master_secret) == ("us-east-1", data["masterSecretArn"])
+    with pytest.raises(cloud.NotReady, match="isn't ready"):
+        cloud.server_from_configmap({**data, "masterSecretArn": ""})
+
+
+def test_on_rds_the_master_password_is_read_once_to_make_the_controllers_own_role(monkeypatch):
+    import psycopg
+
+    server = cloud.Server("db.example", 5432, "mlflow", "aws-iam", "valxel_db_logins", region="us-east-1",
+                          master_secret="arn:aws:secretsmanager:us-east-1:1:secret:rds!db-1")
+    monkeypatch.setattr(cloud, "token", lambda auth, server=None: "iam-token")
+    tries, made, executed = [], [], []
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, stmt):
+            executed.append(stmt.as_string(None))
+
+    def connector(**kw):
+        tries.append((kw["user"], kw["password"], kw["sslmode"]))
+        if kw["user"] == "valxel_db_logins" and not made:
+            raise psycopg.OperationalError('FATAL:  PAM authentication failed for user "valxel_db_logins"')
+        return "admin-conn"
+
+    def boot(srv):
+        made.append(srv)
+        cloud.bootstrap_aws_admin(srv, connector=lambda **kw: (tries.append((kw["user"], "master", kw["sslmode"]))
+                                                                or Conn()),
+                                  credentials=lambda s: ("valxel_admin", "master-pw"))
+
+    assert cloud.connect(server, connector=connector, bootstrap=boot) == "admin-conn"
+    assert tries == [("valxel_db_logins", "iam-token", "require"), ("valxel_admin", "master", "require"),
+                     ("valxel_db_logins", "iam-token", "require")]
+    assert any('create role "valxel_db_logins" login createrole' in e for e in executed)
+    assert 'grant "rds_iam" to "valxel_db_logins"' in executed and 'grant "rds_superuser" to "valxel_db_logins"' in executed
+    # Any other failure isn't a bootstrap: it's raised.
+    made.clear()
+
+    def refused(**kw):
+        raise psycopg.OperationalError("connection timeout expired")
+
+    with pytest.raises(psycopg.OperationalError, match="timeout"):
+        cloud.connect(server, connector=refused, bootstrap=boot)
+    assert not made
+
+
 class _nullconn:
     def __enter__(self):
         return None

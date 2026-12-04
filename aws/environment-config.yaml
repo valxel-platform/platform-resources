@@ -37,5 +37,8 @@ data:
     clusterUuid: <msk-cluster-uuid>
     providerConfig: valxel-kafka
   # Tags on every resource, on top of the product, feature and data class tags each carries.
+  database:            # postgres: the data plane's database subnet group and security group
+    subnetGroupName: <db-subnet-group>
+    securityGroupId: <sg-id>
   tags:
     valxel:managed-by: crossplane

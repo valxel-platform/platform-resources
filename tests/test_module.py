@@ -363,5 +363,14 @@ def test_a_database_makes_the_controller_its_admin_and_says_where_it_is():
     azure = (ROOT / "azure/postgres-composition.yaml").read_text()
     assert "activeDirectoryAuthEnabled: true" in azure and "passwordAuthEnabled: false" in azure
     assert "administratorLogin" not in azure
+    aws = (ROOT / "aws/postgres-composition.yaml").read_text()
+    assert 'name: {{ printf "%s-sql-admin" ($xr.spec.database | replace "_" "-")' in aws and "auth: aws-iam" in aws
+    # RDS makes and rotates the master password in Secrets Manager; only its ARN is in the ConfigMap,
+    # for the controller's one-time bootstrap. Components sign in with IAM tokens as themselves.
+    assert "manageMasterUserPassword: true" in aws and "iamDatabaseAuthenticationEnabled: true" in aws
+    assert "autoGeneratePassword" not in aws and "kind: Secret" not in aws and "password:" not in aws
+    assert '"Action" "rds-db:connect"' in aws and "publiclyAccessible: false" in aws
+    assert 'managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]' in aws and "deletionProtection: true" in aws
+    assert "kmsKeyId: {{ $env.kmsKeyArn" in aws and "masterUserSecretKmsKeyId: {{ $env.kmsKeyArn" in aws
     rt = doc(ROOT / "apis/postgres/resource-type.yaml")
     assert {o["name"] for o in rt["spec"]["outputs"]} == {"host", "port", "database"}  # no credentials

@@ -21,5 +21,9 @@ data:
     clusterName: agtech-production
     clusterUuid: 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0-2
     providerConfig: valxel-kafka
+  # The data plane's database subnet group and security group (postgres).
+  database:
+    subnetGroupName: agtech-development-db
+    securityGroupId: sg-0123456789abcdef0
   tags:
     valxel:managed-by: crossplane

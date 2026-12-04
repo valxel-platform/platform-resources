@@ -74,6 +74,9 @@ jobs:
         run: |
           # One YAML stream: each file's documents, separated.
           for f in aws/provider.yaml gcp/provider.yaml azure/provider.yaml apis/*/definition.yaml k8s/agent-sandbox-crds-*.yaml; do cat "$f"; printf '\n---\n'; done > extensions.yaml
+          # RDS (aws/postgres): its provider comes with OpenChoreo's provisioner-crossplane on AWS data
+          # planes, so its schema is that module's provider file.
+          curl -sSfL https://raw.githubusercontent.com/openchoreo/community-modules/main/provisioner-crossplane/aws/provider.yaml >> extensions.yaml
           # Validate what the Compositions compose. The XRs are this module's own inputs; the
           # tests check them against the XRDs and the catalog.
           python3 - <<'PY'
