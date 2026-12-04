@@ -9,6 +9,7 @@ dependencies = [
   "google-auth==2.40.3",
   "requests==2.33.0",
   "azure-identity==1.25.1",
+  "boto3==1.44.18",
   "kubernetes==33.1.0",
 ]
 

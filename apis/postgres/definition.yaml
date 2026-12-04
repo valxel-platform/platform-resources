@@ -1,7 +1,8 @@
 # The PostgresDatabase API: a PostgreSQL database of the catalog's postgres type. The postgres
 # ClusterResourceType creates one in the cell namespace of each environment it is bound to;
-# gcp/postgres-composition.yaml builds it (Cloud SQL). Install on Google Cloud data planes: on AWS
-# the type is OpenChoreo's postgres-crossplane (the catalog's resource_type).
+# gcp/, azure/ and aws/postgres-composition.yaml build it (Cloud SQL, Azure Database for PostgreSQL,
+# RDS). On AWS the catalog's postgres type is still OpenChoreo's postgres-crossplane (its
+# resource_type); the platform's own services there (MLflow) use this one.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:

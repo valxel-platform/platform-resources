@@ -1,0 +1,18 @@
+# A PostgresDatabase on an AWS data plane: MLflow's, as platform-foundation gitops/apps/mlflow makes it,
+# for `crossplane composition render` (see README, Checking a Composition).
+apiVersion: platform.valxel.dev/v1alpha1
+kind: PostgresDatabase
+metadata:
+  name: mlflow-db
+  namespace: mlflow
+spec:
+  database: mlflow
+  version: "17"
+  size: small
+  consumers:
+  - component: mlflow
+    access:
+    - read
+    - write
+    - delete
+    actions: []

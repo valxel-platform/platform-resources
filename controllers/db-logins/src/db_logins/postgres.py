@@ -27,8 +27,8 @@ What a columns login gets, and nothing else:
     or at once when it is compromised. Nothing translates old tokens to new ones.
 
 The principal (the role the workload signs in as) is made by the cloud's own mechanism: a Cloud SQL
-IAM user (made through the Cloud SQL API before this runs) or an Entra principal
-(pgaadauth_create_principal_with_oid). `password` principals exist only for the end-to-end test.
+IAM user (made through the Cloud SQL API before this runs), an Entra principal
+(pgaadauth_create_principal_with_oid), or on RDS a plain login role granted rds_iam. `password` principals exist only for the end-to-end test.
 A principal with any of superuser, createdb, createrole, replication or bypassrls is refused.
 """
 
@@ -100,7 +100,7 @@ def login_from_spec(spec: dict[str, Any], principal: str, kind: str, *, azure_ob
     name = str(spec.get("login", ""))
     if not NAME.match(name):
         raise LoginError(f"login {name!r} must match {NAME.pattern}")
-    if kind not in ("gcp-iam", "azure-entra", "password"):
+    if kind not in ("gcp-iam", "azure-entra", "aws-iam", "password"):
         raise LoginError(f"unknown principal kind {kind!r}")
     reads = []
     for r in spec.get("reads") or []:
@@ -149,6 +149,9 @@ def plan(login: Login) -> list[sql.Composable]:
             "do $$ begin if not exists (select 1 from pg_roles where rolname = {}) then"
             " perform pgaadauth_create_principal_with_oid({}, {}, 'service', false, false); end if; end $$"
         ).format(sql.Literal(login.principal), sql.Literal(login.principal), sql.Literal(login.azure_object_id)))
+    elif login.kind == "aws-iam":  # signs in with an IAM token: RDS checks it for members of rds_iam
+        out.append(_role(login.principal, "login"))
+        out.append(sql.SQL("grant rds_iam to {}").format(p))
     elif login.kind == "password":
         out.append(_role(login.principal, "login"))
         out.append(sql.SQL("alter role {} with login password {}").format(p, sql.Literal(login.password)))

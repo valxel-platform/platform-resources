@@ -1,0 +1,210 @@
+# Builds a PostgresDatabase as an Amazon RDS for PostgreSQL instance of its own (constitution VX-19
+# and VX-20; catalog type postgres where the platform's own services need one on AWS: products there
+# still get OpenChoreo's postgres-crossplane until the catalog moves them).
+#
+#   ConfigMap   <database>-sql-admin: where the database is and how the db-logins controller signs
+#               in to make the logins (postgres-login); no secret in it
+#   Instance    private (the data plane's database subnet group and security group), TLS required
+#               (RDS for PostgreSQL 15 and later force it), encrypted with the product key, IAM
+#               database authentication on, backups kept 14 days, deletion protection, Multi-AZ by
+#               size. Its master user's password is made and rotated by RDS in Secrets Manager
+#               (manageMasterUserPassword): the db-logins controller reads it once, to make its
+#               own IAM admin role, and signs in with short-lived IAM tokens after that
+#   RolePolicy  one per consumer: rds-db:connect as its own database user (the component's role
+#               name), nothing else; the login itself is a postgres-login
+#   MetricAlarm CPU high, too many connections; named with the data plane's prefix, so AlarmRouting
+#               sends them to the SDLC tool
+#
+# Sizes (the catalog's, for the capacity plan): small db.t4g.small; medium db.m7g.large; medium-ha the
+# same, Multi-AZ; large db.m7g.xlarge, Multi-AZ. Storage starts at 20 GiB and grows to 10 times that.
+# Never deleted with its binding: no Delete in managementPolicies.
+# Settings come from the data plane's valxel-aws EnvironmentConfig (database: subnetGroupName,
+# securityGroupId).
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: postgres-aws
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: PostgresDatabase
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-aws
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $nsHash := $xr.metadata.namespace | sha256sum | trunc 8 }}
+            {{- $tags := merge (dict) (default (dict) $xr.spec.tags) (default (dict) $env.tags) }}
+            {{- $base := printf "%s%s-%s" $env.namePrefix $xr.metadata.name $nsHash }}
+            {{- $base = regexReplaceAll "-+" (regexReplaceAll "[^a-z0-9-]" (lower $base) "-") "-" }}
+            {{- if gt (len $base) 63 }}{{- $base = printf "%s-%s" ($base | trunc 54 | trimSuffix "-") ($base | sha256sum | trunc 8) }}{{- end }}
+            {{- $name := $base | trimSuffix "-" }}
+            {{- with getComposedResource . "instance" }}
+            {{- with dig "spec" "forProvider" "identifier" "" . }}{{- $name = . }}{{- end }}
+            {{- end }}
+            {{- $sizes := dict
+                  "small" (dict "class" "db.t4g.small" "multiAz" false)
+                  "medium" (dict "class" "db.m7g.large" "multiAz" false)
+                  "medium-ha" (dict "class" "db.m7g.large" "multiAz" true)
+                  "large" (dict "class" "db.m7g.xlarge" "multiAz" true) }}
+            {{- $size := index $sizes (default "small" $xr.spec.size) }}
+            {{- $host := "" }}{{- $resourceId := "" }}{{- $masterSecret := "" }}
+            {{- with getComposedResource . "instance" }}
+            {{- $host = dig "status" "atProvider" "address" "" . }}
+            {{- $resourceId = dig "status" "atProvider" "resourceId" "" . }}
+            {{- with dig "status" "atProvider" "masterUserSecret" (list) . }}{{- $masterSecret = dig "secretArn" "" (index . 0) }}{{- end }}
+            {{- end }}
+            ---
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: {{ printf "%s-sql-admin" ($xr.spec.database | replace "_" "-") }}
+              annotations:
+                {{ setResourceNameAnnotation "sql-admin" }}
+            data:
+              host: {{ $host | quote }}
+              port: "5432"
+              database: {{ $xr.spec.database | quote }}
+              auth: aws-iam
+              adminUser: valxel_db_logins
+              region: {{ $env.region | quote }}
+              masterSecretArn: {{ $masterSecret | quote }}
+            ---
+            apiVersion: rds.aws.m.upbound.io/v1beta1
+            kind: Instance
+            metadata:
+              name: {{ $xr.metadata.name }}
+              annotations:
+                {{ setResourceNameAnnotation "instance" }}
+            spec:
+              managementPolicies: ["Observe", "Create", "Update", "LateInitialize"]
+              forProvider:
+                region: {{ $env.region | quote }}
+                identifier: {{ $name | quote }}
+                engine: postgres
+                engineVersion: {{ default "17" $xr.spec.version | toString | quote }}
+                instanceClass: {{ $size.class }}
+                multiAz: {{ $size.multiAz }}
+                allocatedStorage: 20
+                maxAllocatedStorage: 200
+                storageType: gp3
+                storageEncrypted: true
+                kmsKeyId: {{ $env.kmsKeyArn | quote }}
+                dbName: {{ $xr.spec.database | quote }}
+                username: valxel_admin
+                manageMasterUserPassword: true
+                masterUserSecretKmsKeyId: {{ $env.kmsKeyArn | quote }}
+                iamDatabaseAuthenticationEnabled: true
+                dbSubnetGroupName: {{ $env.database.subnetGroupName | quote }}
+                vpcSecurityGroupIds: [{{ $env.database.securityGroupId | quote }}]
+                publiclyAccessible: false
+                caCertIdentifier: rds-ca-rsa2048-g1
+                autoMinorVersionUpgrade: true
+                backupRetentionPeriod: 14
+                copyTagsToSnapshot: true
+                deletionProtection: true
+                skipFinalSnapshot: false
+                finalSnapshotIdentifier: {{ printf "%s-final" $name | quote }}
+                performanceInsightsEnabled: true
+                performanceInsightsKmsKeyId: {{ $env.kmsKeyArn | quote }}
+                applyImmediately: true
+                tags:
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- if $resourceId }}
+            {{- range (default (list) $xr.spec.consumers) }}
+            {{- $role := printf "%s%s-%s" $env.namePrefix .component $nsHash | trunc 64 }}
+            {{- $user := printf "arn:aws:rds-db:%s:%s:dbuser:%s/%s" $env.region $env.accountId $resourceId $role }}
+            ---
+            {{- /* The component signs in as its own database user (its role's name), with an IAM token. */}}
+            apiVersion: iam.aws.m.upbound.io/v1beta1
+            kind: RolePolicy
+            metadata:
+              name: {{ printf "%s-%s" $xr.metadata.name .component | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "access-%s" .component) }}
+            spec:
+              forProvider:
+                role: {{ $role | quote }}
+                policy: {{ dict "Version" "2012-10-17" "Statement" (list (dict "Sid" "Connect" "Effect" "Allow" "Action" "rds-db:connect" "Resource" $user)) | toJson | quote }}
+            {{- end }}
+            {{- end }}
+            {{- /* The catalog's standard alarms for postgres on AWS (sdlc-governance platform/catalog.yaml). */}}
+            {{- $alarmBase := $base }}
+            {{- $alarms := list
+                  (dict "name" "cpu-high" "namespace" "AWS/RDS" "metric" "CPUUtilization" "dimensions" (dict "DBInstanceIdentifier" $name)
+                        "statistic" "Average" "period" 300 "periods" 3 "above" 80 "severity" "sev3"
+                        "says" "CPU has been over 80% for 15 minutes: queries are slowing; look for a missing index, or a bigger size.")
+                  (dict "name" "connections-high" "namespace" "AWS/RDS" "metric" "DatabaseConnections" "dimensions" (dict "DBInstanceIdentifier" $name)
+                        "statistic" "Maximum" "period" 300 "periods" 2 "above" 150 "severity" "sev3"
+                        "says" "Over 150 connections for 10 minutes: a pool is too large or connections leak.") }}
+            {{- $users := list }}{{- range (default (list) $xr.spec.consumers) }}{{- $users = append $users .component }}{{- end }}
+            {{- $who := printf "valxel product=%s feature=%s resource=%s env=%s consumers=%s"
+                  (index $tags "valxel:product" | default "-") (index $tags "valxel:feature" | default "-")
+                  (index $tags "valxel:resource" | default $xr.metadata.name) ($env.environment | default "-")
+                  (join "," $users | default "-") }}
+            {{- range $alarms }}
+            ---
+            apiVersion: cloudwatch.aws.m.upbound.io/v1beta1
+            kind: MetricAlarm
+            metadata:
+              name: {{ printf "%s-%s" $xr.metadata.name .name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "alarm-%s" .name) }}
+                crossplane.io/external-name: {{ printf "%s-%s" $alarmBase .name | quote }}
+            spec:
+              forProvider:
+                region: {{ $env.region | quote }}
+                alarmDescription: {{ printf "%s alarm=%s severity=%s\n%s" $who .name .severity .says | quote }}
+                namespace: {{ .namespace | quote }}
+                metricName: {{ .metric | quote }}
+                dimensions: {{ .dimensions | toJson }}
+                statistic: {{ .statistic }}
+                period: {{ .period }}
+                evaluationPeriods: {{ .periods }}
+                threshold: {{ .above }}
+                comparisonOperator: GreaterThanThreshold
+                treatMissingData: notBreaching
+                {{- with $env.alarmTopicArn }}
+                alarmActions: [{{ . | quote }}]
+                okActions: [{{ . | quote }}]
+                {{- end }}
+                tags:
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- end }}
+            {{- if and $host $resourceId $masterSecret }}
+            ---
+            apiVersion: platform.valxel.dev/v1alpha1
+            kind: PostgresDatabase
+            status:
+              host: {{ $host | quote }}
+              port: "5432"
+              database: {{ $xr.spec.database | quote }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready

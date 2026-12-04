@@ -112,8 +112,14 @@ tables belong to that role and the controller can grant a transform its columns)
 that only reads (`<database>_reader`), and `columns` for a transform. The `postgres` resource says
 only where the database is: no `app` user, no password, and password sign-in is off on Azure.
 
-Not yet: AWS (RDS IAM sign-in needs one grant from the master user, which AWS keeps in Secrets
-Manager); there, components still get OpenChoreo's postgres-crossplane credentials.
+On AWS, `aws/postgres-composition.yaml` builds the same thing on RDS: its master user's password
+is made and rotated by RDS in Secrets Manager, and the controller reads it once, the first time it
+reaches the instance, to make its own role (`valxel_db_logins`, with `rds_iam` and `rds_superuser`);
+after that it signs in with IAM tokens like everyone else. Each consumer's IAM role may
+`rds-db:connect` as its own database user only. Products' `postgres` resources on AWS still come
+from OpenChoreo's postgres-crossplane, with its credentials, until the catalog moves them; the
+platform's own services (MLflow) already use this one. The bootstrap hasn't run against a real RDS
+instance yet (the platform's release rehearsal will).
 
 ## How access works
 
