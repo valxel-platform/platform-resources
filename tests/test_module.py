@@ -395,3 +395,26 @@ def test_a_realm_keeps_its_people_and_exchanges_only_where_the_design_says():
     rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
     assert rt["spec"]["retainPolicy"] == "Retain"
     assert "provider-keycloak:" in (ROOT / "k8s/provider-keycloak.yaml").read_text()
+
+
+def test_people_sign_in_with_the_code_flow_and_pkce_only_and_reach_only_the_apis_named():
+    """keycloak-realm's apps (wave 4.4): a web app's BFF confidential, a mobile app public, both with
+    the code flow and PKCE and nothing else; an audience mapper per API the app calls; addresses
+    only from this environment's binding, and only https (or a mobile app's own scheme)."""
+    text = "\n".join(line for line in REALM.read_text().splitlines() if not line.lstrip().startswith("#"))
+    app = text[text.index("range $app :="):text.index("range $r := $xr.spec.roles")]
+    assert "accessType: {{ if $web }}CONFIDENTIAL{{ else }}PUBLIC{{ end }}" in app
+    assert "standardFlowEnabled: true" in app and "pkceCodeChallengeMethod: S256" in app
+    for off in ("implicitFlowEnabled", "directAccessGrantsEnabled", "serviceAccountsEnabled", "standardTokenExchangeEnabled"):
+        assert f"{off}: false" in app, off
+    assert "includedClientAudience: {{ $target | quote }}" in app
+    assert 'get $where "redirectUris"' in app
+    xrd = doc(ROOT / "apis/keycloak-realm/definition.yaml")
+    where = xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]["redirects"]
+    pattern = re.compile(where["additionalProperties"]["properties"]["redirectUris"]["items"]["pattern"])
+    assert pattern.match("https://emr-bff.dev.example/login/oauth2/code/keycloak")
+    assert pattern.match("com.acme.emr:/oauth2redirect")
+    for bad in ("http://emr-bff.dev/cb", "https://*.evil.example/cb", "https://emr-bff.dev/*", "javascript:/x"):
+        assert not pattern.match(bad), bad
+    rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
+    assert "${environmentConfigs.apps}" in str(rt["spec"]["resources"][0]["template"]["spec"]["redirects"])

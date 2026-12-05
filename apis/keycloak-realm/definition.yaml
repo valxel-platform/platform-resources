@@ -50,6 +50,40 @@ spec:
                         description: The APIs (audiences) it may exchange a person's token for.
                         default: []
                         items: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
+                apps:
+                  type: array
+                  description: Where people sign in, and the APIs (audiences) their tokens may reach.
+                  default: []
+                  items:
+                    type: object
+                    required: [client, kind]
+                    properties:
+                      client:
+                        type: string
+                        pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                      kind:
+                        type: string
+                        enum: [web, mobile]
+                      calls:
+                        type: array
+                        default: []
+                        items: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
+                redirects:
+                  type: object
+                  description: This environment's sign-in addresses per app client, set by the binding.
+                  default: {}
+                  additionalProperties:
+                    type: object
+                    properties:
+                      redirectUris:
+                        type: array
+                        items: {type: string, pattern: "^(https://[^/*\\s]+/[^*\\s]*|[a-z][a-z0-9+-]*\\.[a-z0-9.+-]+:/[^*\\s]*)$"}
+                      postLogoutRedirectUris:
+                        type: array
+                        items: {type: string, pattern: "^https://[^/*\\s]+(/[^\\s]*)?$"}
+                      webOrigins:
+                        type: array
+                        items: {type: string, pattern: "^https://[^/*\\s]+$"}
                 roles:
                   type: array
                   description: The product's roles, each a set of permissions.

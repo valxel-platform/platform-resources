@@ -16,6 +16,19 @@ spec:
     - audience: emr-triage
       permissions: []
       calls: [emr-agentic]
+  apps:
+    - client: emr-bff
+      kind: web
+      calls: [emr-agentic, emr-intake]
+    - client: emr-mobile
+      kind: mobile
+      calls: [emr-bff, emr-intake]
+  # This environment's sign-in addresses (the binding sets them once the BFF is deployed here).
+  redirects:
+    emr-bff:
+      redirectUris: [https://emr-bff.development.example.test/login/oauth2/code/keycloak]
+      postLogoutRedirectUris: ["https://emr-bff.development.example.test/*"]
+      webOrigins: [https://emr-bff.development.example.test]
   roles:
     - name: Intake clerk
       permissions: [intake.read, intake.write]
