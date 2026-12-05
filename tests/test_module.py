@@ -374,3 +374,24 @@ def test_a_database_makes_the_controller_its_admin_and_says_where_it_is():
     assert "kmsKeyId: {{ $env.kmsKeyArn" in aws and "masterUserSecretKmsKeyId: {{ $env.kmsKeyArn" in aws
     rt = doc(ROOT / "apis/postgres/resource-type.yaml")
     assert {o["name"] for o in rt["spec"]["outputs"]} == {"host", "port", "database"}  # no credentials
+
+
+REALM = ROOT / "k8s/keycloak-realm-composition.yaml"
+
+
+def test_a_realm_keeps_its_people_and_exchanges_only_where_the_design_says():
+    """keycloak-realm (the SDLC tool's fix 13): nothing it makes is deleted with its binding (people's
+    role assignments live in the realm), no client has a browser, password or service-account flow,
+    token exchange is on only for a client with calls, each call is an audience mapper on the caller,
+    and no secret is in the composition or the XR."""
+    text = "\n".join(line for line in REALM.read_text().splitlines() if not line.lstrip().startswith("#"))
+    assert '"Delete"' not in text and "managementPolicies: {{ $keep | toJson }}" in text
+    for flow in ("standardFlowEnabled", "implicitFlowEnabled", "directAccessGrantsEnabled", "serviceAccountsEnabled"):
+        assert f"{flow}: false" in text, flow
+    assert "standardTokenExchangeEnabled: {{ if $api.calls }}true{{ else }}false{{ end }}" in text
+    assert "kind: AudienceProtocolMapper" in text and "includedClientAudience: {{ $target | quote }}" in text
+    assert "clientSecret" not in text and "writeConnectionSecretToRef" in text
+    assert 'accessTokenLifespan: "5m"' in text
+    rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
+    assert rt["spec"]["retainPolicy"] == "Retain"
+    assert "provider-keycloak:" in (ROOT / "k8s/provider-keycloak.yaml").read_text()

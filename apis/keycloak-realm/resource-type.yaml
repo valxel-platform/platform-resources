@@ -1,0 +1,77 @@
+# A product's Keycloak realm, as an OpenChoreo ClusterResourceType. Apply on the control plane. The
+# SDLC tool adds one per product whose design says who may call its APIs (access_model.py); nobody
+# picks it from the catalog. Bound like any Resource: dev and staging as they deploy, production
+# when a person promotes.
+apiVersion: openchoreo.dev/v1alpha1
+kind: ClusterResourceType
+metadata:
+  name: keycloak-realm
+  annotations:
+    openchoreo.dev/description: >-
+      A product's Keycloak realm: a client per API with its permissions as client roles, the product's roles
+      as composites of them, and token exchange only where the design lets one API call another.
+spec:
+  parameters:
+    openAPIV3Schema:
+      type: object
+      required: [realm]
+      properties:
+        realm:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+        apis:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [audience]
+            properties:
+              audience: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
+              permissions: {type: array, default: [], items: {type: string}}
+              calls: {type: array, default: [], items: {type: string}}
+        roles:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: {type: string}
+              permissions: {type: array, default: [], items: {type: string}}
+        tags:
+          type: object
+          default: {}
+          additionalProperties: {type: string}
+
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      properties:
+        size:
+          type: string
+          enum: [small, medium, large]
+          default: small
+
+  # People's role assignments live in the realm: unbinding it never deletes them.
+  retainPolicy: Retain
+
+  outputs:
+    - name: issuer
+      value: ${applied.instance.status.issuer}
+
+  resources:
+    - id: instance
+      readyWhen: "${has(applied.instance.status.conditions) && applied.instance.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') && has(applied.instance.status.issuer)}"
+      template:
+        apiVersion: platform.valxel.dev/v1alpha1
+        kind: KeycloakRealm
+        metadata:
+          name: ${metadata.name}
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          realm: ${parameters.realm}
+          apis: ${parameters.apis}
+          roles: ${parameters.roles}
+          tags: ${parameters.tags}
+          size: ${environmentConfigs.size}

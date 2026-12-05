@@ -56,6 +56,27 @@ code-sandbox component (valxel-platform/template-code-sandbox), and
 Each data plane installs the Composition, `k8s/crossplane-rbac.yaml` (what Crossplane needs to build
 it) and Agent Sandbox with the gvisor RuntimeClass (platform-foundation).
 
+## Keycloak realms
+
+`keycloak-realm` isn't a cloud service and isn't in the catalog either: the SDLC tool adds one per
+product whose design says who may call its APIs (its `## Access` section, approved at G4), and binds
+it like any Resource. `k8s/keycloak-realm-composition.yaml` builds, in the environment's own Keycloak,
+through provider-keycloak (`k8s/provider-keycloak.yaml`):
+
+- a realm `<product>-<environment>` with 5-minute access tokens and no self-registration, kept when
+  its binding goes (people's role assignments live in it);
+- a confidential client per API, with no browser, password or service-account flow, its secret in
+  the Secret `<audience>-keycloak` of the cell namespace;
+- each API's permissions as roles of its client, and each of the product's roles as a realm role
+  composed of them;
+- an audience mapper on a caller's client for each API it may call, with standard token exchange
+  turned on only for clients that call another API.
+
+The KeycloakRealm reports `status.issuer`, which every API checks tokens against. Each data plane
+that runs Keycloak installs the Composition and the provider, and sets `keycloak.url` and
+`keycloak.providerConfig` in `valxel-aws`; the provider's admin credentials come from the secret
+store (platform-foundation), never from this repo.
+
 ## Kafka topics
 
 The SDLC tool writes a `kafka-topic` Resource for each approved data contract (ODCS v3, the HLD's

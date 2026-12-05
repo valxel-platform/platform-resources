@@ -1,0 +1,175 @@
+# Builds a KeycloakRealm: who may call a product's APIs, in the environment's own Keycloak
+# (platform-foundation gitops/platform/keycloak), through provider-keycloak (k8s/provider-keycloak.yaml).
+#
+#   Realm       <realm>-<environment>: short access tokens (5 minutes, so a removed role stops
+#               working soon), TLS outside the cluster, no self-registration. Kept when the
+#               Kubernetes object goes (no Delete): people's role assignments live in it.
+#   Client      one per API, confidential, with no browser, password or service-account flow: it
+#               only receives people's tokens, and exchanges them (RFC 8693, Keycloak's standard
+#               token exchange) only if the design lets it call another API. Its secret goes to the
+#               Secret <audience>-keycloak in this namespace, never into the XR.
+#   Role        each API's permissions as roles of its client, and each of the product's roles as a
+#               realm role composed of them: assign a person a role, and the token for an API
+#               carries that API's permissions only.
+#   AudienceProtocolMapper   on a caller's client, one per API it may call: Keycloak refuses to
+#               exchange a token for an audience the caller's tokens can't carry, so a client
+#               without the mapper can't reach that API with anyone's token.
+#
+# Settings come from the data plane's valxel-aws EnvironmentConfig: environment, keycloak.url (the
+# issuer base people's apps and the APIs use) and keycloak.providerConfig.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: keycloak-realm
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: KeycloakRealm
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-aws
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $kc := dig "keycloak" (dict) $env }}
+            {{- if not (dig "url" "" $kc) }}{{ fail "keycloak.url is missing from the valxel-aws EnvironmentConfig" }}{{ end }}
+            {{- if not (dig "providerConfig" "" $kc) }}{{ fail "keycloak.providerConfig is missing from the valxel-aws EnvironmentConfig" }}{{ end }}
+            {{- $name := $xr.metadata.name }}
+            {{- $realm := printf "%s-%s" $xr.spec.realm $env.environment }}
+            {{- $pc := dict "kind" "ClusterProviderConfig" "name" $kc.providerConfig }}
+            {{- $keep := list "Observe" "Create" "Update" "LateInitialize" }}
+            {{- $realmRef := dict "name" (printf "%s-realm" $name | trunc 63 | trimSuffix "-") }}
+            ---
+            apiVersion: realm.keycloak.m.crossplane.io/v1alpha2
+            kind: Realm
+            metadata:
+              name: {{ $realmRef.name }}
+              annotations:
+                {{ setResourceNameAnnotation "realm" }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              forProvider:
+                realm: {{ $realm | quote }}
+                displayName: {{ $realm | quote }}
+                enabled: true
+                accessTokenLifespan: "5m"
+                sslRequired: external
+                registrationAllowed: false
+            {{- $permRefs := dict }}
+            {{- range $api := $xr.spec.apis }}
+            {{- $client := printf "%s-client-%s" $name $api.audience | trunc 63 | trimSuffix "-" }}
+            ---
+            apiVersion: openidclient.keycloak.m.crossplane.io/v1alpha3
+            kind: Client
+            metadata:
+              name: {{ $client }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "client-%s" $api.audience) }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              writeConnectionSecretToRef:
+                name: {{ printf "%s-keycloak" $api.audience | trunc 63 | trimSuffix "-" }}
+              forProvider:
+                realmIdRef: {{ $realmRef | toJson }}
+                clientId: {{ $api.audience | quote }}
+                name: {{ $api.audience | quote }}
+                enabled: true
+                accessType: CONFIDENTIAL
+                standardFlowEnabled: false
+                implicitFlowEnabled: false
+                directAccessGrantsEnabled: false
+                serviceAccountsEnabled: false
+                standardTokenExchangeEnabled: {{ if $api.calls }}true{{ else }}false{{ end }}
+            {{- range $perm := default (list) $api.permissions }}
+            {{- $role := printf "%s-perm-%s-%s" $name $api.audience ($perm | replace "." "-") | trunc 63 | trimSuffix "-" }}
+            {{- $_ := set $permRefs $perm $role }}
+            ---
+            apiVersion: role.keycloak.m.crossplane.io/v1alpha1
+            kind: Role
+            metadata:
+              name: {{ $role }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "perm-%s-%s" $api.audience $perm) }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              forProvider:
+                realmIdRef: {{ $realmRef | toJson }}
+                clientIdRef: {{ dict "name" $client | toJson }}
+                name: {{ $perm | quote }}
+            {{- end }}
+            {{- range $target := default (list) $api.calls }}
+            ---
+            apiVersion: openidgroup.keycloak.m.crossplane.io/v1alpha1
+            kind: AudienceProtocolMapper
+            metadata:
+              name: {{ printf "%s-aud-%s-%s" $name $api.audience $target | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "audience-%s-%s" $api.audience $target) }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              forProvider:
+                realmIdRef: {{ $realmRef | toJson }}
+                clientIdRef: {{ dict "name" $client | toJson }}
+                name: {{ printf "audience %s" $target | quote }}
+                includedClientAudience: {{ $target | quote }}
+                addToAccessToken: true
+                addToIdToken: false
+            {{- end }}
+            {{- end }}
+            {{- range $r := $xr.spec.roles }}
+            {{- $slug := regexReplaceAll "[^a-z0-9]+" (lower $r.name) "-" | trimAll "-" }}
+            {{- $refs := list }}
+            {{- range $perm := default (list) $r.permissions }}
+            {{- if hasKey $permRefs $perm }}{{ $refs = append $refs (dict "name" (get $permRefs $perm)) }}{{ end }}
+            {{- end }}
+            ---
+            apiVersion: role.keycloak.m.crossplane.io/v1alpha1
+            kind: Role
+            metadata:
+              name: {{ printf "%s-role-%s" $name $slug | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "role-%s" $slug) }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              forProvider:
+                realmIdRef: {{ $realmRef | toJson }}
+                name: {{ $r.name | quote }}
+                compositeRolesRefs: {{ $refs | toJson }}
+            {{- end }}
+            {{- with getComposedResource . "realm" }}
+            {{- if dig "status" "atProvider" "id" "" . }}
+            ---
+            apiVersion: platform.valxel.dev/v1alpha1
+            kind: KeycloakRealm
+            status:
+              issuer: {{ printf "%s/realms/%s" (trimSuffix "/" $kc.url) $realm | quote }}
+            {{- end }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready

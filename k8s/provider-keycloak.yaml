@@ -1,0 +1,10 @@
+# Crossplane's Keycloak provider, for the keycloak-realm Composition. Install on every data plane that
+# runs Keycloak (platform-foundation gitops/platform/keycloak). Its ClusterProviderConfig, named in
+# the valxel-aws EnvironmentConfig (keycloak.providerConfig), reads an admin client's credentials
+# from a Secret that platform-foundation makes from the secret store; nothing here holds one.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-keycloak
+spec:
+  package: xpkg.upbound.io/crossplane-contrib/provider-keycloak:v3.3.1
