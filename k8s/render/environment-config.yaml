@@ -12,5 +12,9 @@ data:
   # The platform's code runner (valxel-platform/template-code-sandbox, runner-image.yml), by digest.
   codeRunner:
     image: ghcr.io/valxel-platform/code-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # The environment's Keycloak (keycloak-realm): its public URL, and the provider's config.
+  keycloak:
+    url: https://auth.emr-development.example.test
+    providerConfig: keycloak
   tags:
     valxel:managed-by: crossplane

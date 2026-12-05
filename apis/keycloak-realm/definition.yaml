@@ -1,0 +1,79 @@
+# The KeycloakRealm API: who may call a product's APIs, as its Keycloak realm (the SDLC tool's fix 13,
+# access_model.py). The keycloak-realm ClusterResourceType creates one per product in the cell namespace
+# of each environment it is bound to; k8s/keycloak-realm-composition.yaml builds it in that
+# environment's Keycloak. Install on every data plane that runs Keycloak.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: keycloakrealms.platform.valxel.dev
+spec:
+  scope: Namespaced
+  group: platform.valxel.dev
+  names:
+    kind: KeycloakRealm
+    plural: keycloakrealms
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [realm]
+              properties:
+                realm:
+                  type: string
+                  description: The realm's name, the product's id in lowercase.
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                apis:
+                  type: array
+                  description: Every API of the product, as G4 approved them.
+                  default: []
+                  items:
+                    type: object
+                    required: [audience]
+                    properties:
+                      audience:
+                        type: string
+                        description: The API's client id, and the audience its tokens carry.
+                        pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                      permissions:
+                        type: array
+                        description: Its permissions (<area>.<verb>), as client roles.
+                        default: []
+                        items: {type: string, pattern: "^[a-z][a-z0-9-]{0,30}\\.[a-z][a-z0-9-]{0,30}$"}
+                      calls:
+                        type: array
+                        description: The APIs (audiences) it may exchange a person's token for.
+                        default: []
+                        items: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
+                roles:
+                  type: array
+                  description: The product's roles, each a set of permissions.
+                  default: []
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string, maxLength: 61}
+                      permissions:
+                        type: array
+                        default: []
+                        items: {type: string}
+                tags:
+                  type: object
+                  default: {}
+                  additionalProperties: {type: string}
+                size:
+                  type: string
+                  description: Unused; every binding has one.
+                  default: small
+            status:
+              type: object
+              properties:
+                issuer:
+                  type: string
+                  description: The realm's issuer URL, which every API checks tokens against.
