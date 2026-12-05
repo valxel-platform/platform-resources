@@ -54,7 +54,7 @@ jobs:
           }
           # aws/: every type on AWS (MSK for Kafka). gcp/ and azure/: every type on Google Cloud and
           # Azure but Kafka. strimzi/: the Kafka types outside AWS production. k8s/: in-cluster
-          # objects (code-runner). sql/: logins inside a product database (the db-logins controller), every cloud.
+          # objects (code-runner, keycloak-realm). sql/: logins inside a product database (the db-logins controller), every cloud.
           for flavour in aws gcp azure strimzi k8s sql; do
             for dir in $flavour/render/*/; do
               kind=$(basename "$dir")
@@ -73,7 +73,7 @@ jobs:
       - name: Validate against the provider and XRD schemas
         run: |
           # One YAML stream: each file's documents, separated.
-          for f in aws/provider.yaml gcp/provider.yaml azure/provider.yaml apis/*/definition.yaml k8s/agent-sandbox-crds-*.yaml; do cat "$f"; printf '\n---\n'; done > extensions.yaml
+          for f in aws/provider.yaml gcp/provider.yaml azure/provider.yaml k8s/provider-keycloak.yaml apis/*/definition.yaml k8s/agent-sandbox-crds-*.yaml; do cat "$f"; printf '\n---\n'; done > extensions.yaml
           # RDS (aws/postgres): its provider comes with OpenChoreo's provisioner-crossplane on AWS data
           # planes, so its schema is that module's provider file.
           curl -sSfL https://raw.githubusercontent.com/openchoreo/community-modules/main/provisioner-crossplane/aws/provider.yaml >> extensions.yaml

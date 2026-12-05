@@ -1,0 +1,18 @@
+# The realm once Keycloak has it: the KeycloakRealm then reports its issuer.
+apiVersion: realm.keycloak.m.crossplane.io/v1alpha2
+kind: Realm
+metadata:
+  name: emr-realm-realm
+  namespace: dp-default-emr-development-5f6e7d8c
+  annotations:
+    crossplane.io/composition-resource-name: realm
+spec:
+  forProvider:
+    realm: emr-development
+status:
+  atProvider:
+    id: emr-development
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Available

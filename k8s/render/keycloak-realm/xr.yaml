@@ -1,0 +1,27 @@
+# A KeycloakRealm as OpenChoreo renders it into a cell namespace: one product's APIs and roles.
+apiVersion: platform.valxel.dev/v1alpha1
+kind: KeycloakRealm
+metadata:
+  name: emr-realm
+  namespace: dp-default-emr-development-5f6e7d8c
+spec:
+  realm: emr
+  apis:
+    - audience: emr-intake
+      permissions: [intake.read, intake.write]
+      calls: [emr-agentic]
+    - audience: emr-agentic
+      permissions: [triage.run]
+      calls: []
+    - audience: emr-triage
+      permissions: []
+      calls: [emr-agentic]
+  roles:
+    - name: Intake clerk
+      permissions: [intake.read, intake.write]
+    - name: Triage nurse
+      permissions: [intake.read, triage.run]
+  tags:
+    valxel:product: EMR
+    valxel:data-class: phi
+  size: small
