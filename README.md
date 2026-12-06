@@ -72,6 +72,12 @@ through provider-keycloak (`k8s/provider-keycloak.yaml`):
 - an audience mapper on a caller's client for each API it may call, with standard token exchange
   turned on only for clients that call another API.
 
+- a client for each app where people sign in: a web app's BFF (confidential, its secret in
+  `<client>-keycloak`) or a mobile app (public), both with the authorization code flow and PKCE
+  only, and an audience mapper for each API the app calls. Their sign-in addresses differ per
+  environment: the SDLC tool sets them on the binding once the BFF is deployed there, and until
+  then nobody can sign in through that app there.
+
 The KeycloakRealm reports `status.issuer`, which every API checks tokens against. Each data plane
 that runs Keycloak installs the Composition and the provider, and sets `keycloak.url` and
 `keycloak.providerConfig` in `valxel-aws`; the provider's admin credentials come from the secret

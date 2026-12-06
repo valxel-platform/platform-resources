@@ -29,6 +29,16 @@ spec:
               audience: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
               permissions: {type: array, default: [], items: {type: string}}
               calls: {type: array, default: [], items: {type: string}}
+        apps:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [client, kind]
+            properties:
+              client: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}
+              kind: {type: string, enum: [web, mobile]}
+              calls: {type: array, default: [], items: {type: string}}
         roles:
           type: array
           default: []
@@ -51,6 +61,17 @@ spec:
           type: string
           enum: [small, medium, large]
           default: small
+        # Each environment's sign-in addresses, per app client: the SDLC tool sets them once the
+        # app's BFF is deployed there. None: nobody can sign in through that app in that environment.
+        apps:
+          type: object
+          default: {}
+          additionalProperties:
+            type: object
+            properties:
+              redirectUris: {type: array, items: {type: string}}
+              postLogoutRedirectUris: {type: array, items: {type: string}}
+              webOrigins: {type: array, items: {type: string}}
 
   # People's role assignments live in the realm: unbinding it never deletes them.
   retainPolicy: Retain
@@ -72,6 +93,8 @@ spec:
         spec:
           realm: ${parameters.realm}
           apis: ${parameters.apis}
+          apps: ${parameters.apps}
+          redirects: ${environmentConfigs.apps}
           roles: ${parameters.roles}
           tags: ${parameters.tags}
           size: ${environmentConfigs.size}
