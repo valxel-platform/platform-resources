@@ -1,0 +1,17 @@
+# The check as the provider reports it once made: pass with --observed-resources to render the
+# alarm and the status.
+apiVersion: monitoring.gcp.m.upbound.io/v1beta1
+kind: UptimeCheckConfig
+metadata:
+  name: agtech-bff-uptime
+  namespace: dp-agtech-development
+  annotations:
+    crossplane.io/composition-resource-name: check
+status:
+  atProvider:
+    uptimeCheckId: vx-agtech-bff-uptime-1a2b3c4d-AbCdEf
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2026-12-12T00:00:00Z'

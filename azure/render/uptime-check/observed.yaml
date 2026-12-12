@@ -1,0 +1,17 @@
+# The check as the provider reports it once made: pass with --observed-resources to render the
+# alarm and the status.
+apiVersion: insights.azure.m.upbound.io/v1beta1
+kind: ApplicationInsightsStandardWebTest
+metadata:
+  name: agtech-bff-uptime
+  namespace: dp-agtech-development
+  annotations:
+    crossplane.io/composition-resource-name: check
+status:
+  atProvider:
+    id: /subscriptions/1b2c3d4e-0000-4000-8000-00000000aa01/resourceGroups/vx-agtech-development/providers/Microsoft.Insights/webTests/vx-agtech-bff-uptime-0123456789ab
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2026-12-12T00:00:00Z'

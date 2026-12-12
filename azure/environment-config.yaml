@@ -39,6 +39,9 @@ data:
   # Optional: the action group to the tool, which the plane's OpenTofu makes (platform-foundation
   # azure-data-plane alarms.tf). Empty: no alerts.
   alarmActionGroup: ""
+  # The plane's Application Insights (platform-foundation azure-data-plane): uptime checks' web tests
+  # live in it. Empty: no uptime checks.
+  applicationInsightsId: ""
   # Tags on every resource, on top of the product, feature and data class tags each carries.
   tags:
     valxel:managed-by: crossplane

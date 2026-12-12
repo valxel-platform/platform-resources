@@ -208,6 +208,18 @@ OpenChoreo's own observability plane sees components, not AWS services: their Cl
 carry no OpenChoreo labels, and its alert rules can't use them. A component's calls to the services
 show in OpenChoreo as spans when the template instruments the AWS SDK.
 
+## Uptime checks
+
+`uptime-check` (T-190) answers "can people reach the product from outside?" with the cloud's own
+checker, from several places on the internet: a Route 53 health check on AWS, a Cloud Monitoring
+uptime check on Google Cloud, an Application Insights standard test on Azure. The SDLC tool adds one
+per BFF (a product's only way in) and, once the BFF is deployed in an environment, sets that
+environment's address (the BFF's `/auth/me`, which answers 200 signed in or not); until then nothing
+is checked. Its sev1 `unreachable` alarm carries the usual first line and goes where the plane's
+alarms go. On AWS that alarm is in us-east-1, where Route 53's metrics are, so the plane's
+AlarmRouting routes us-east-1 as well as its own region. On Azure the test lives in the plane's
+Application Insights (`applicationInsightsId` in `valxel-azure`).
+
 ## Self-hosted error tracking
 
 `observability/glitchtip/` runs GlitchTip in a product's own project, for products whose error

@@ -1,0 +1,52 @@
+# The UptimeCheck API: can people reach a product from outside? The cloud's own checker requests a
+# BFF's address from several places on the internet, and an alarm fires when it can't (T-190). The
+# uptime-check ClusterResourceType creates one per BFF in each environment it is bound to; the SDLC
+# tool adds it and sets the BFF's address once the BFF is deployed there. Its alarm reaches the tool
+# like every catalog alarm. aws/, gcp/ and azure/uptime-check-composition.yaml build it.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: uptimechecks.platform.valxel.dev
+spec:
+  scope: Namespaced
+  group: platform.valxel.dev
+  names:
+    kind: UptimeCheck
+    plural: uptimechecks
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [component]
+              properties:
+                component:
+                  type: string
+                  description: The BFF whose address is checked: the component that answers.
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                url:
+                  type: string
+                  description: >-
+                    This environment's address to request, set by the binding once the BFF is
+                    deployed. Empty: nothing is checked yet.
+                  pattern: "^(https://[^/\\s:]+(/[^\\s]*)?)?$"
+                  default: ""
+                tags:
+                  type: object
+                  default: {}
+                  additionalProperties: {type: string}
+                size:
+                  type: string
+                  description: Unused; every binding has one.
+                  default: small
+            status:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: The cloud's check (health check, uptime check or availability test).

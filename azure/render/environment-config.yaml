@@ -25,6 +25,7 @@ data:
   postgresSubnetId: /subscriptions/1b2c3d4e-0000-4000-8000-00000000aa01/resourceGroups/vx-agtech-development/providers/Microsoft.Network/virtualNetworks/vx/subnets/postgres
   postgresDnsZoneId: /subscriptions/1b2c3d4e-0000-4000-8000-00000000aa01/resourceGroups/vx-agtech-development/providers/Microsoft.Network/privateDnsZones/vx-agtech-development.postgres.database.azure.com
   alarmActionGroup: /subscriptions/1b2c3d4e-0000-4000-8000-00000000aa01/resourceGroups/vx-agtech-development/providers/Microsoft.Insights/actionGroups/vx-valxel-sdlc
+  applicationInsightsId: /subscriptions/1b2c3d4e-0000-4000-8000-00000000aa01/resourceGroups/vx-agtech-development/providers/Microsoft.Insights/components/vx-agtech-development
   tags:
     valxel:managed-by: crossplane
 ---

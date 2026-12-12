@@ -1,0 +1,129 @@
+# Builds an UptimeCheck on Google Cloud (T-190): can people reach the BFF from outside?
+#
+#   UptimeCheckConfig  Cloud Monitoring's checkers in several regions request the address over HTTPS
+#                      every minute, expecting a 2xx, with the certificate checked
+#   AlertPolicy        failing from more than one region for two minutes, severity sev1, to the
+#                      plane's channel to the SDLC tool (alarmChannel); none without one
+#
+# Nothing until the binding sets the address (the tool does once the BFF is deployed).
+# Settings come from the data plane's valxel-gcp EnvironmentConfig.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: uptime-check-gcp
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: UptimeCheck
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-gcp
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $nsHash := $xr.metadata.namespace | sha256sum | trunc 8 }}
+            {{- $labels := merge (dict) (default (dict) $xr.spec.tags) (default (dict) $env.labels) }}
+            {{- $base := printf "%s%s-%s" $env.namePrefix $xr.metadata.name $nsHash }}
+            {{- $base = regexReplaceAll "-+" (regexReplaceAll "[^a-z0-9-]" (lower $base) "-") "-" | trunc 60 | trimSuffix "-" }}
+            {{- if $xr.spec.url }}
+            {{- $u := urlParse $xr.spec.url }}
+            {{- $checkId := "" }}
+            {{- with getComposedResource . "check" }}{{- $checkId = dig "status" "atProvider" "uptimeCheckId" "" . }}{{- end }}
+            ---
+            apiVersion: monitoring.gcp.m.upbound.io/v1beta1
+            kind: UptimeCheckConfig
+            metadata:
+              name: {{ $xr.metadata.name }}
+              annotations:
+                {{ setResourceNameAnnotation "check" }}
+            spec:
+              forProvider:
+                project: {{ $env.project | quote }}
+                displayName: {{ $base | quote }}
+                period: 60s
+                timeout: 10s
+                httpCheck:
+                  path: {{ printf "%s%s" (default "/" $u.path) (ternary (printf "?%s" $u.query) "" (ne $u.query "")) | quote }}
+                  port: 443
+                  useSsl: true
+                  validateSsl: true
+                  requestMethod: GET
+                monitoredResource:
+                  type: uptime_url
+                  labels:
+                    project_id: {{ $env.project | quote }}
+                    host: {{ $u.host | quote }}
+                userLabels:
+                  {{- range $k, $v := $labels }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- if and $checkId $env.alarmChannel }}
+            {{- $who := printf "valxel product=%s feature=%s resource=%s env=%s consumers=%s"
+                  (index $labels "valxel_product" | default "-" | upper) (index $labels "valxel_feature" | default "-" | upper)
+                  (index $labels "valxel_resource" | default $xr.metadata.name) ($env.environment | default "-")
+                  $xr.spec.component }}
+            ---
+            apiVersion: monitoring.gcp.m.upbound.io/v1beta1
+            kind: AlertPolicy
+            metadata:
+              name: {{ printf "%s-unreachable" $xr.metadata.name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation "alarm-unreachable" }}
+            spec:
+              forProvider:
+                project: {{ $env.project | quote }}
+                displayName: {{ printf "%s-unreachable" $base | quote }}
+                combiner: OR
+                severity: CRITICAL
+                conditions:
+                  - displayName: unreachable
+                    conditionThreshold:
+                      filter: {{ printf "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id=\"%s\" AND resource.type=\"uptime_url\"" $checkId | quote }}
+                      comparison: COMPARISON_GT
+                      thresholdValue: 1
+                      duration: 120s
+                      aggregations:
+                        - alignmentPeriod: 120s
+                          perSeriesAligner: ALIGN_NEXT_OLDER
+                          crossSeriesReducer: REDUCE_COUNT_FALSE
+                          groupByFields: [resource.label.project_id, resource.label.host]
+                documentation:
+                  content: {{ printf "%s alarm=unreachable severity=sev1\nPeople can't reach %s from outside: Cloud Monitoring's checkers fail at %s (DNS, TLS, the gateway or the BFF)." $who $xr.spec.component $xr.spec.url | quote }}
+                  mimeType: text/markdown
+                notificationChannels: [{{ $env.alarmChannel | quote }}]
+                userLabels:
+                  {{- range $k, $v := $labels }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- end }}
+            {{- if $checkId }}
+            ---
+            apiVersion: platform.valxel.dev/v1alpha1
+            kind: UptimeCheck
+            status:
+              id: {{ $checkId | quote }}
+            {{- end }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready
