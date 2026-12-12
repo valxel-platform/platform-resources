@@ -265,17 +265,6 @@ def test_alarm_routing_sends_the_prefixed_alarms_to_the_tool():
     assert "provider-aws-cloudwatchevents:" in providers
 
 
-def test_alarm_routing_on_google_cloud_sends_to_the_tool():
-    comp = (ROOT / "gcp/alarm-routing-composition.yaml").read_text()
-    assert "type: webhook_basicauth" in comp and '"/signals/cloud-monitoring"' in comp and "passwordSecretRef" in comp
-    for f in ("gcp/render/alarm-routing/xr.yaml", "gcp/render/alarm-routing/observed.yaml"):
-        assert (ROOT / f).is_file()
-    xrd = doc(ROOT / "apis/alarm-routing/definition.yaml")
-    assert "channel" in xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["status"]["properties"]
-    providers = (ROOT / "gcp/provider.yaml").read_text()
-    assert "provider-gcp-monitoring:" in providers
-
-
 def test_google_cloud_access_goes_to_each_component_s_own_service_account():
     """Every gcp/ Composition grants to the account workload-identity makes for the component."""
     wi = (ROOT / "gcp/workload-identity-composition.yaml").read_text()

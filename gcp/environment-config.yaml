@@ -22,7 +22,8 @@ data:
   # The data plane's VPC network, with private services access (platform-foundation's gcp module:
   # output `network`). Cloud SQL instances get a private IP on it, and nothing else.
   network: projects/<project-id>/global/networks/<network>
-  # Optional: the AlarmRouting's notification channel (status.channel). Empty: no alerts.
+  # Optional: the webhook channel to the tool, which the plane's OpenTofu makes (platform-foundation
+  # gcp-data-plane alarms.tf). Empty: no alerts.
   alarmChannel: ""
   # Optional: a bucket for Cloud Storage access logs. Empty: no access logs.
   accessLogBucket: ""

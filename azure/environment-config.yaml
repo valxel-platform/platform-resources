@@ -36,7 +36,8 @@ data:
     eventhub: /subscriptions/<subscription-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.servicebus.windows.net
   postgresSubnetId: /subscriptions/<subscription-id>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/<delegated-subnet>
   postgresDnsZoneId: /subscriptions/<subscription-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/<name>.postgres.database.azure.com
-  # Optional: the AlarmRouting's action group (status.channel). Empty: no alerts.
+  # Optional: the action group to the tool, which the plane's OpenTofu makes (platform-foundation
+  # azure-data-plane alarms.tf). Empty: no alerts.
   alarmActionGroup: ""
   # Tags on every resource, on top of the product, feature and data class tags each carries.
   tags:
