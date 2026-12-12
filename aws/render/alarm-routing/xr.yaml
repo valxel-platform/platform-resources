@@ -1,12 +1,7 @@
-# An AlarmRouting as the platform team creates it on a data plane, for `crossplane composition render`.
+# An AlarmRouting as a data plane's GitOps creates it, for `crossplane composition render`.
 apiVersion: aws.platform.valxel.dev/v1alpha1
 kind: AlarmRouting
 metadata:
   name: sdlc-tool
   namespace: crossplane-system
-spec:
-  endpoint: https://sdlc.valxel.dev/api/signals/cloudwatch
-  tokenSecretRef:
-    name: valxel-signals-token
-    key: authorization
-  rateLimitPerSecond: 10
+spec: {}

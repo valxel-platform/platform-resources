@@ -1,5 +1,5 @@
 # A filled-in valxel-azure EnvironmentConfig for rendering the Compositions, and what the
-# Compositions look up besides: components' managed identities (by label) and the signals token.
+# Compositions look up besides: components' managed identities (by label).
 apiVersion: apiextensions.crossplane.io/v1beta1
 kind: EnvironmentConfig
 metadata:

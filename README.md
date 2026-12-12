@@ -190,16 +190,17 @@ writes alarms per feature.
 flowchart LR
   comp["Composition"] --> alarm["CloudWatch alarm<br/>vx-field-state-…-write-throttled"]
   alarm -->|"state change (ALARM, OK)"| rule["EventBridge rule<br/>alarm names starting vx-"]
-  rule --> dest["API destination<br/>Authorization from a Secret"]
-  dest --> tool["SDLC tool<br/>POST /api/signals/cloudwatch"]
+  rule --> queue["SQS queue in the account<br/>vx-sdlc-alarms, kept 14 days"]
+  tool["SDLC tool<br/>its own role"] -->|reads and deletes| queue
 ```
 
 - An alarm is named with the data plane's `namePrefix`, and the first line of its description says
   whose it is: `valxel product=AG feature=AG-FEAT-7 resource=field-state env=production
   consumers=agtech-field-api alarm=write-throttled severity=sev3`. The rest is what on-call reads.
-- One `AlarmRouting` per data plane sends every state change of those alarms to the tool, made
-  when the tool builds the plane (platform-foundation's `gitops/product-plane/aws/alarm-routing`,
-  with the account's own signals token). In
+- One `AlarmRouting` per data plane puts every state change of those alarms in a queue in the
+  account, made with the plane (platform-foundation's `gitops/product-plane/aws/alarm-routing`).
+  The tool reads it with its own role: no credential of ours is kept in the account, and an alarm
+  raised while the tool is down waits for it (14 days). In
   production a firing alarm opens an incident for the components that use the resource, and its OK
   resolves it; in other environments the tool shows firing alarms at G6.
 - If the EnvironmentConfig has an `alarmTopicArn`, alarms also notify that SNS topic.
@@ -244,12 +245,10 @@ Each product environment is its own AWS account with an EKS data plane (product.
 6. `aws/environment-config.yaml`, filled in for this account: account, region, EKS cluster, KMS
    key, permissions boundary, optional alarm topic and access-log bucket.
 7. `apis/*/definition.yaml`, `aws/*-composition.yaml` and `cluster-agent-rbac.yaml`.
-8. Alarm routing: a Secret in `crossplane-system` whose key holds `Bearer <the account's signals
-   token>` (`valxel signals-token account <id>`), then an `AlarmRouting`
-   (`aws/render/alarm-routing/xr.yaml` shows one) pointing at the tool's `/api/signals/cloudwatch`.
-   Planes the tool builds get both from platform-foundation. The permissions boundary must allow
-   `events:InvokeApiDestination` on `api-destination/<namePrefix>sdlc-alarms/*`, and
-   provider-aws-cloudwatchevents needs its own Pod Identity association.
+8. Alarm routing: an `AlarmRouting` (`aws/render/alarm-routing/xr.yaml` shows one; planes the tool
+   builds get it from platform-foundation), and the tool's role in the account allowed to read and
+   delete messages on `*sdlc-alarms`. provider-aws-cloudwatchevents needs its own Pod Identity
+   association.
 
 On the control plane, once: `apis/*/resource-type.yaml`.
 
@@ -333,10 +332,9 @@ installations only: on AWS the catalog makes postgres resources as OpenChoreo's
   `<resource>-postgres` in their namespace; the password is made once and never appears in a
   status. There is no `paused` size: Cloud SQL doesn't stop itself when idle.
 - **Alarms.** The catalog's alarms are Cloud Monitoring alert policies sent to the data plane's
-  webhook channel to the tool's `/api/signals/cloud-monitoring`, with basic auth (password: the
-  project's signals token). The plane's OpenTofu makes the channel (platform-foundation
-  `gcp-data-plane` alarms.tf) and puts it in `valxel-gcp` as `alarmChannel`; without one, no alert
-  policies are made.
+  Pub/Sub channel: a topic in the project whose subscription the tool pulls with its own account.
+  The plane's OpenTofu makes them (platform-foundation `gcp-data-plane` alarms.tf) and puts the
+  channel in `valxel-gcp` as `alarmChannel`; without one, no alert policies are made.
 
 ## Azure
 
@@ -365,11 +363,11 @@ Compositions in `azure/`, and for Kafka the ones in `strimzi/`. Valkey comes lat
 - **Encryption.** Cosmos DB, Blob Storage and PostgreSQL use the product's Key Vault key through
   the data plane's CMK identity. Event Hubs and Service Bus Standard use Microsoft-managed keys:
   customer-managed keys need Premium.
-- **Alarms.** Azure Monitor metric alerts, sent to the data plane's action group, whose webhook
-  posts the common alert schema to the tool's `/api/signals/azure-monitor`, with the subscription's
-  signals token in the URL. The plane's OpenTofu makes the action group (platform-foundation
-  `azure-data-plane` alarms.tf) and puts it in `valxel-azure` as `alarmActionGroup`; without one,
-  no metric alerts are made.
+- **Alarms.** Azure Monitor metric alerts, sent to the data plane's action group, which publishes
+  them (common alert schema) to an event hub in the subscription that the tool reads with its own
+  identity. The plane's OpenTofu makes them (platform-foundation `azure-data-plane` alarms.tf) and
+  puts the action group in `valxel-azure` as `alarmActionGroup`; without one, no metric alerts are
+  made.
 - **Names.** Cosmos DB, Event Hubs and Service Bus namespaces, storage accounts and PostgreSQL
   servers are globally unique: each is named with the prefix, part of the resource's name and a
   hash of its namespace and name.

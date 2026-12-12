@@ -1,14 +1,15 @@
-# Builds an AlarmRouting: the data plane's Valxel alarms, through EventBridge, to the SDLC tool.
+# Builds an AlarmRouting: the data plane's Valxel alarms, through EventBridge, into a queue in this
+# account that the SDLC tool reads with its own role (no credential of ours in the account).
 #
-#   Connection      EventBridge's credentials for the tool: the Authorization header from the Secret
-#   ApiDestination  the tool's /api/signals/cloudwatch, rate limited
-#   Role            what EventBridge assumes to call it (this account's rules only), under the
-#                   permissions boundary; a RolePolicy allows invoking this destination only
-#   Rule            CloudWatch alarm state changes for alarms named with the namePrefix
-#   Target          the rule's target: the destination, retried for a day
+#   Queue        <namePrefix>sdlc-alarms: holds every state change for 14 days, so an alarm raised
+#                while the tool is down waits for it; encrypted by SQS
+#   QueuePolicy  only this account's rule may send to it
+#   Rule         CloudWatch alarm state changes for alarms named with the namePrefix
+#   Target       the rule's target: the queue
 #
-# Connection, ApiDestination, Rule and Target are made in the plane's region and in us-east-1, where
-# Route 53 health checks' alarms are (uptime-check-composition.yaml).
+# All four are made in the plane's region and in us-east-1, where Route 53 health checks' alarms are
+# (uptime-check-composition.yaml). The tool reads and deletes messages through its inventory role
+# (platform-foundation's account baseline: sqs:ReceiveMessage and DeleteMessage on *sdlc-alarms).
 #
 # Every state change is sent (ALARM, OK, INSUFFICIENT_DATA): an OK resolves the tool's signal.
 # Settings come from the data plane's valxel-aws EnvironmentConfig.
@@ -50,88 +51,37 @@ spec:
             {{- /* Every region the plane's alarms live in: its own, and us-east-1, where Route 53 health
                    checks' metrics (and so uptime checks' alarms) always are. */}}
             {{- $regions := uniq (list (toString $env.region) "us-east-1") }}
-            {{- $destArn := "" }}
-            {{- with getComposedResource . "destination" }}
-            {{- $destArn = dig "status" "atProvider" "arn" "" . }}
-            {{- end }}
             {{- $pattern := dict "source" (list "aws.cloudwatch") "detail-type" (list "CloudWatch Alarm State Change")
                   "detail" (dict "alarmName" (list (dict "prefix" $env.namePrefix))) }}
-            {{- $trust := dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow"
-                  "Principal" (dict "Service" "events.amazonaws.com") "Action" "sts:AssumeRole"
-                  "Condition" (dict "StringEquals" (dict "aws:SourceAccount" (toString $env.accountId))))) }}
-            {{- $invoke := dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow"
-                  "Action" "events:InvokeApiDestination"
-                  "Resource" (printf "arn:aws:events:*:%s:api-destination/%s/*" (toString $env.accountId) $base))) }}
+            {{- $queueUrl := "" }}
+            {{- range $r := $regions }}
+            {{- $sfx := ternary "" (printf "-%s" $r) (eq $r (toString $env.region)) }}
+            {{- $name := printf "%s%s" $xr.metadata.name $sfx }}
+            {{- $arn := "" }}{{- $url := "" }}
+            {{- with getComposedResource $ (printf "queue%s" $sfx) }}
+            {{- $arn = dig "status" "atProvider" "arn" "" . }}{{- $url = dig "status" "atProvider" "url" "" . }}
+            {{- end }}
+            {{- if eq $sfx "" }}{{- $queueUrl = $url }}{{- end }}
+            {{- $ruleArn := printf "arn:aws:events:%s:%s:rule/%s" $r (toString $env.accountId) $base }}
             ---
-            apiVersion: iam.aws.m.upbound.io/v1beta1
-            kind: Role
+            apiVersion: sqs.aws.m.upbound.io/v1beta1
+            kind: Queue
             metadata:
-              name: {{ $xr.metadata.name }}
+              name: {{ $name }}
               annotations:
-                {{ setResourceNameAnnotation "role" }}
+                {{ setResourceNameAnnotation (printf "queue%s" $sfx) }}
                 crossplane.io/external-name: {{ $base | quote }}
             spec:
               forProvider:
-                assumeRolePolicy: {{ $trust | toJson | quote }}
-                permissionsBoundary: {{ $env.permissionsBoundaryArn | quote }}
+                region: {{ $r | quote }}
+                name: {{ $base | quote }}
+                messageRetentionSeconds: 1209600
+                visibilityTimeoutSeconds: 60
+                sqsManagedSseEnabled: true
                 tags:
                   {{- range $k, $v := $tags }}
                   {{ $k | quote }}: {{ $v | toString | quote }}
                   {{- end }}
-            ---
-            apiVersion: iam.aws.m.upbound.io/v1beta1
-            kind: RolePolicy
-            metadata:
-              name: {{ $xr.metadata.name }}
-              annotations:
-                {{ setResourceNameAnnotation "invoke" }}
-            spec:
-              forProvider:
-                role: {{ $base | quote }}
-                policy: {{ $invoke | toJson | quote }}
-            {{- range $r := $regions }}
-            {{- $sfx := ternary "" (printf "-%s" $r) (eq $r (toString $env.region)) }}
-            {{- $name := printf "%s%s" $xr.metadata.name $sfx }}
-            {{- $arn := "" }}
-            {{- with getComposedResource $ (printf "destination%s" $sfx) }}
-            {{- $arn = dig "status" "atProvider" "arn" "" . }}
-            {{- end }}
-            ---
-            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
-            kind: Connection
-            metadata:
-              name: {{ $name }}
-              annotations:
-                {{ setResourceNameAnnotation (printf "connection%s" $sfx) }}
-                crossplane.io/external-name: {{ $base | quote }}
-            spec:
-              forProvider:
-                region: {{ $r | quote }}
-                description: The SDLC tool's signals token
-                authorizationType: API_KEY
-                authParameters:
-                  apiKey:
-                    key: Authorization
-                    valueSecretRef:
-                      name: {{ $xr.spec.tokenSecretRef.name | quote }}
-                      key: {{ $xr.spec.tokenSecretRef.key | quote }}
-            ---
-            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
-            kind: APIDestination
-            metadata:
-              name: {{ $name }}
-              annotations:
-                {{ setResourceNameAnnotation (printf "destination%s" $sfx) }}
-                crossplane.io/external-name: {{ $base | quote }}
-            spec:
-              forProvider:
-                region: {{ $r | quote }}
-                description: The Valxel SDLC tool's CloudWatch alarm signals
-                invocationEndpoint: {{ $xr.spec.endpoint | quote }}
-                httpMethod: POST
-                invocationRateLimitPerSecond: {{ $xr.spec.rateLimitPerSecond | default 10 }}
-                connectionArnRef:
-                  name: {{ $name }}
             ---
             apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
             kind: Rule
@@ -150,6 +100,21 @@ spec:
                   {{ $k | quote }}: {{ $v | toString | quote }}
                   {{- end }}
             {{- if $arn }}
+            {{- $policy := dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow"
+                  "Principal" (dict "Service" "events.amazonaws.com") "Action" "sqs:SendMessage" "Resource" $arn
+                  "Condition" (dict "ArnEquals" (dict "aws:SourceArn" $ruleArn)))) }}
+            ---
+            apiVersion: sqs.aws.m.upbound.io/v1beta1
+            kind: QueuePolicy
+            metadata:
+              name: {{ $name }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "queue-policy%s" $sfx) }}
+            spec:
+              forProvider:
+                region: {{ $r | quote }}
+                queueUrl: {{ $url | quote }}
+                policy: {{ $policy | toJson | quote }}
             ---
             apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
             kind: Target
@@ -164,19 +129,14 @@ spec:
                 arn: {{ $arn | quote }}
                 ruleRef:
                   name: {{ $name }}
-                roleArnRef:
-                  name: {{ $xr.metadata.name }}
-                retryPolicy:
-                  maximumEventAgeInSeconds: 86400
-                  maximumRetryAttempts: 185
             {{- end }}
             {{- end }}
-            {{- if $destArn }}
+            {{- if $queueUrl }}
             ---
             apiVersion: aws.platform.valxel.dev/v1alpha1
             kind: AlarmRouting
             status:
-              destinationArn: {{ $destArn | quote }}
+              queueUrl: {{ $queueUrl | quote }}
               ruleName: {{ $base | quote }}
             {{- end }}
 
