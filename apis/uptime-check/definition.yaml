@@ -27,7 +27,7 @@ spec:
               properties:
                 component:
                   type: string
-                  description: The BFF whose address is checked: the component that answers.
+                  description: The BFF whose address is checked, the component that answers.
                   pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
                 url:
                   type: string
