@@ -1,6 +1,7 @@
 # The AlarmRouting API: sends the state changes of the data plane's Valxel alarms (those named with
-# the valxel-aws EnvironmentConfig's namePrefix) to the SDLC tool. One per data plane, created by
-# the platform team at setup; aws/alarm-routing-composition.yaml builds it. Products never pick it.
+# the valxel-aws EnvironmentConfig's namePrefix) to the SDLC tool. One per AWS data plane, made with
+# the plane (platform-foundation gitops/product-plane/aws/alarm-routing); aws/alarm-routing-composition.yaml
+# builds it. Products never pick it. Google Cloud and Azure planes' OpenTofu makes their channel instead.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
@@ -25,14 +26,13 @@ spec:
               properties:
                 endpoint:
                   type: string
-                  description: The SDLC tool's signal endpoint, https://<host>/api/signals/cloudwatch (on Google Cloud the Composition sends to /api/signals/cloud-monitoring).
+                  description: The SDLC tool's signal endpoint, https://<host>/api/signals/cloudwatch.
                   pattern: "^https://[^/]+/.*$"
                 tokenSecretRef:
                   type: object
                   description: >-
                     The Secret, in this namespace, whose key holds the Authorization header EventBridge
-                    sends: "Bearer " followed by the tool's VALXEL_SIGNALS_TOKEN. On Google Cloud, the token alone
-                    (the webhook's basic-auth password).
+                    sends: "Bearer " followed by the account's signals token.
                   required: [name, key]
                   properties:
                     name: {type: string}
@@ -50,6 +50,3 @@ spec:
                   type: string
                 ruleName:
                   type: string
-                channel:
-                  type: string
-                  description: On Google Cloud, the notification channel (alarmChannel in valxel-gcp).

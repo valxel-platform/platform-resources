@@ -1,0 +1,17 @@
+# The check as the provider reports it once made: pass with --observed-resources to render the
+# alarm and the status.
+apiVersion: route53.aws.m.upbound.io/v1beta1
+kind: HealthCheck
+metadata:
+  name: agtech-bff-uptime
+  namespace: dp-agtech-development
+  annotations:
+    crossplane.io/composition-resource-name: check
+status:
+  atProvider:
+    id: 4f0a2c1e-1111-4222-8333-944455556666
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2026-12-12T00:00:00Z'

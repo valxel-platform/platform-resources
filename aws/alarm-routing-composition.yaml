@@ -7,6 +7,9 @@
 #   Rule            CloudWatch alarm state changes for alarms named with the namePrefix
 #   Target          the rule's target: the destination, retried for a day
 #
+# Connection, ApiDestination, Rule and Target are made in the plane's region and in us-east-1, where
+# Route 53 health checks' alarms are (uptime-check-composition.yaml).
+#
 # Every state change is sent (ALARM, OK, INSUFFICIENT_DATA): an OK resolves the tool's signal.
 # Settings come from the data plane's valxel-aws EnvironmentConfig.
 apiVersion: apiextensions.crossplane.io/v1
@@ -44,6 +47,9 @@ spec:
             {{- $env := index .context "apiextensions.crossplane.io/environment" }}
             {{- $tags := merge (dict "valxel:purpose" "alarm-routing") (default (dict) $env.tags) }}
             {{- $base := printf "%ssdlc-alarms" $env.namePrefix }}
+            {{- /* Every region the plane's alarms live in: its own, and us-east-1, where Route 53 health
+                   checks' metrics (and so uptime checks' alarms) always are. */}}
+            {{- $regions := uniq (list (toString $env.region) "us-east-1") }}
             {{- $destArn := "" }}
             {{- with getComposedResource . "destination" }}
             {{- $destArn = dig "status" "atProvider" "arn" "" . }}
@@ -55,43 +61,7 @@ spec:
                   "Condition" (dict "StringEquals" (dict "aws:SourceAccount" (toString $env.accountId))))) }}
             {{- $invoke := dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow"
                   "Action" "events:InvokeApiDestination"
-                  "Resource" (printf "arn:aws:events:%s:%s:api-destination/%s/*" $env.region (toString $env.accountId) $base))) }}
-            ---
-            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
-            kind: Connection
-            metadata:
-              name: {{ $xr.metadata.name }}
-              annotations:
-                {{ setResourceNameAnnotation "connection" }}
-                crossplane.io/external-name: {{ $base | quote }}
-            spec:
-              forProvider:
-                region: {{ $env.region | quote }}
-                description: The SDLC tool's signals token
-                authorizationType: API_KEY
-                authParameters:
-                  apiKey:
-                    key: Authorization
-                    valueSecretRef:
-                      name: {{ $xr.spec.tokenSecretRef.name | quote }}
-                      key: {{ $xr.spec.tokenSecretRef.key | quote }}
-            ---
-            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
-            kind: APIDestination
-            metadata:
-              name: {{ $xr.metadata.name }}
-              annotations:
-                {{ setResourceNameAnnotation "destination" }}
-                crossplane.io/external-name: {{ $base | quote }}
-            spec:
-              forProvider:
-                region: {{ $env.region | quote }}
-                description: The Valxel SDLC tool's CloudWatch alarm signals
-                invocationEndpoint: {{ $xr.spec.endpoint | quote }}
-                httpMethod: POST
-                invocationRateLimitPerSecond: {{ $xr.spec.rateLimitPerSecond | default 10 }}
-                connectionArnRef:
-                  name: {{ $xr.metadata.name }}
+                  "Resource" (printf "arn:aws:events:*:%s:api-destination/%s/*" (toString $env.accountId) $base))) }}
             ---
             apiVersion: iam.aws.m.upbound.io/v1beta1
             kind: Role
@@ -119,43 +89,89 @@ spec:
               forProvider:
                 role: {{ $base | quote }}
                 policy: {{ $invoke | toJson | quote }}
+            {{- range $r := $regions }}
+            {{- $sfx := ternary "" (printf "-%s" $r) (eq $r (toString $env.region)) }}
+            {{- $name := printf "%s%s" $xr.metadata.name $sfx }}
+            {{- $arn := "" }}
+            {{- with getComposedResource $ (printf "destination%s" $sfx) }}
+            {{- $arn = dig "status" "atProvider" "arn" "" . }}
+            {{- end }}
+            ---
+            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
+            kind: Connection
+            metadata:
+              name: {{ $name }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "connection%s" $sfx) }}
+                crossplane.io/external-name: {{ $base | quote }}
+            spec:
+              forProvider:
+                region: {{ $r | quote }}
+                description: The SDLC tool's signals token
+                authorizationType: API_KEY
+                authParameters:
+                  apiKey:
+                    key: Authorization
+                    valueSecretRef:
+                      name: {{ $xr.spec.tokenSecretRef.name | quote }}
+                      key: {{ $xr.spec.tokenSecretRef.key | quote }}
+            ---
+            apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
+            kind: APIDestination
+            metadata:
+              name: {{ $name }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "destination%s" $sfx) }}
+                crossplane.io/external-name: {{ $base | quote }}
+            spec:
+              forProvider:
+                region: {{ $r | quote }}
+                description: The Valxel SDLC tool's CloudWatch alarm signals
+                invocationEndpoint: {{ $xr.spec.endpoint | quote }}
+                httpMethod: POST
+                invocationRateLimitPerSecond: {{ $xr.spec.rateLimitPerSecond | default 10 }}
+                connectionArnRef:
+                  name: {{ $name }}
             ---
             apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
             kind: Rule
             metadata:
-              name: {{ $xr.metadata.name }}
+              name: {{ $name }}
               annotations:
-                {{ setResourceNameAnnotation "rule" }}
+                {{ setResourceNameAnnotation (printf "rule%s" $sfx) }}
                 crossplane.io/external-name: {{ $base | quote }}
             spec:
               forProvider:
-                region: {{ $env.region | quote }}
+                region: {{ $r | quote }}
                 description: State changes of the Valxel alarms, for the SDLC tool
                 eventPattern: {{ $pattern | toJson | quote }}
                 tags:
                   {{- range $k, $v := $tags }}
                   {{ $k | quote }}: {{ $v | toString | quote }}
                   {{- end }}
-            {{- if $destArn }}
+            {{- if $arn }}
             ---
             apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
             kind: Target
             metadata:
-              name: {{ $xr.metadata.name }}
+              name: {{ $name }}
               annotations:
-                {{ setResourceNameAnnotation "target" }}
+                {{ setResourceNameAnnotation (printf "target%s" $sfx) }}
             spec:
               forProvider:
-                region: {{ $env.region | quote }}
+                region: {{ $r | quote }}
                 targetId: sdlc-tool
-                arn: {{ $destArn | quote }}
+                arn: {{ $arn | quote }}
                 ruleRef:
-                  name: {{ $xr.metadata.name }}
+                  name: {{ $name }}
                 roleArnRef:
                   name: {{ $xr.metadata.name }}
                 retryPolicy:
                   maximumEventAgeInSeconds: 86400
                   maximumRetryAttempts: 185
+            {{- end }}
+            {{- end }}
+            {{- if $destArn }}
             ---
             apiVersion: aws.platform.valxel.dev/v1alpha1
             kind: AlarmRouting

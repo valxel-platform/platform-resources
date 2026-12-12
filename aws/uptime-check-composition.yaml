@@ -1,0 +1,112 @@
+# Builds an UptimeCheck on AWS (T-190): can people reach the BFF from outside?
+#
+#   HealthCheck  a Route 53 health check: AWS's checkers in several regions request the address over
+#                HTTPS every 30 seconds; three failures in a row mark it unhealthy
+#   MetricAlarm  in us-east-1, where Route 53's metrics are: unhealthy for two minutes, severity sev1.
+#                The plane's AlarmRouting sends its state changes to the SDLC tool from there too.
+#
+# Nothing until the binding sets the address (the tool does once the BFF is deployed).
+# Settings come from the data plane's valxel-aws EnvironmentConfig.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: uptime-check-aws
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: UptimeCheck
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-aws
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $nsHash := $xr.metadata.namespace | sha256sum | trunc 8 }}
+            {{- $tags := merge (dict) (default (dict) $xr.spec.tags) (default (dict) $env.tags) }}
+            {{- $base := printf "%s%s-%s" $env.namePrefix $xr.metadata.name $nsHash }}
+            {{- $base = regexReplaceAll "-+" (regexReplaceAll "[^a-z0-9-]" (lower $base) "-") "-" | trunc 60 | trimSuffix "-" }}
+            {{- if $xr.spec.url }}
+            {{- $u := urlParse $xr.spec.url }}
+            {{- $id := "" }}
+            {{- with getComposedResource . "check" }}{{- $id = dig "status" "atProvider" "id" "" . }}{{- end }}
+            ---
+            apiVersion: route53.aws.m.upbound.io/v1beta1
+            kind: HealthCheck
+            metadata:
+              name: {{ $xr.metadata.name }}
+              annotations:
+                {{ setResourceNameAnnotation "check" }}
+            spec:
+              forProvider:
+                type: HTTPS
+                fqdn: {{ $u.host | quote }}
+                port: 443
+                resourcePath: {{ printf "%s%s" (default "/" $u.path) (ternary (printf "?%s" $u.query) "" (ne $u.query "")) | quote }}
+                enableSni: true
+                requestInterval: 30
+                failureThreshold: 3
+                tags:
+                  Name: {{ $base | quote }}
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- if $id }}
+            {{- $who := printf "valxel product=%s feature=%s resource=%s env=%s consumers=%s"
+                  (index $tags "valxel:product" | default "-") (index $tags "valxel:feature" | default "-")
+                  (index $tags "valxel:resource" | default $xr.metadata.name) ($env.environment | default "-")
+                  $xr.spec.component }}
+            ---
+            apiVersion: cloudwatch.aws.m.upbound.io/v1beta1
+            kind: MetricAlarm
+            metadata:
+              name: {{ printf "%s-unreachable" $xr.metadata.name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation "alarm-unreachable" }}
+                crossplane.io/external-name: {{ printf "%s-unreachable" $base | quote }}
+            spec:
+              forProvider:
+                region: us-east-1
+                alarmDescription: {{ printf "%s alarm=unreachable severity=sev1\nPeople can't reach %s from outside: Route 53's checkers fail at %s (DNS, TLS, the gateway or the BFF)." $who $xr.spec.component $xr.spec.url | quote }}
+                namespace: AWS/Route53
+                metricName: HealthCheckStatus
+                dimensions: {{ dict "HealthCheckId" $id | toJson }}
+                statistic: Minimum
+                period: 60
+                evaluationPeriods: 2
+                threshold: 1
+                comparisonOperator: LessThanThreshold
+                treatMissingData: notBreaching
+                tags:
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            ---
+            apiVersion: platform.valxel.dev/v1alpha1
+            kind: UptimeCheck
+            status:
+              id: {{ $id | quote }}
+            {{- end }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready

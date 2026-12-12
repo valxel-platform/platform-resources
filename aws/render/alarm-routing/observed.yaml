@@ -15,3 +15,20 @@ status:
     status: 'True'
     reason: Available
     lastTransitionTime: '2026-11-06T00:00:00Z'
+---
+# The same in us-east-1, where Route 53 health checks' alarms are.
+apiVersion: cloudwatchevents.aws.m.upbound.io/v1beta1
+kind: APIDestination
+metadata:
+  name: sdlc-tool-us-east-1
+  namespace: crossplane-system
+  annotations:
+    crossplane.io/composition-resource-name: destination-us-east-1
+status:
+  atProvider:
+    arn: arn:aws:events:us-east-1:111111111111:api-destination/vx-sdlc-alarms/7c1e0b9a-0000-4000-8000-000000000001
+  conditions:
+  - type: Ready
+    status: 'True'
+    reason: Available
+    lastTransitionTime: '2026-11-06T00:00:00Z'

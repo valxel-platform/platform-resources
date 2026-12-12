@@ -265,17 +265,6 @@ def test_alarm_routing_sends_the_prefixed_alarms_to_the_tool():
     assert "provider-aws-cloudwatchevents:" in providers
 
 
-def test_alarm_routing_on_google_cloud_sends_to_the_tool():
-    comp = (ROOT / "gcp/alarm-routing-composition.yaml").read_text()
-    assert "type: webhook_basicauth" in comp and '"/signals/cloud-monitoring"' in comp and "passwordSecretRef" in comp
-    for f in ("gcp/render/alarm-routing/xr.yaml", "gcp/render/alarm-routing/observed.yaml"):
-        assert (ROOT / f).is_file()
-    xrd = doc(ROOT / "apis/alarm-routing/definition.yaml")
-    assert "channel" in xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["status"]["properties"]
-    providers = (ROOT / "gcp/provider.yaml").read_text()
-    assert "provider-gcp-monitoring:" in providers
-
-
 def test_google_cloud_access_goes_to_each_component_s_own_service_account():
     """Every gcp/ Composition grants to the account workload-identity makes for the component."""
     wi = (ROOT / "gcp/workload-identity-composition.yaml").read_text()
@@ -418,3 +407,28 @@ def test_people_sign_in_with_the_code_flow_and_pkce_only_and_reach_only_the_apis
         assert not pattern.match(bad), bad
     rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
     assert "${environmentConfigs.apps}" in str(rt["spec"]["resources"][0]["template"]["spec"]["redirects"])
+
+
+@pytest.mark.parametrize("cloud", ["aws", "gcp", "azure"])
+def test_an_uptime_check_alarms_the_tool_when_people_cant_reach_the_bff(cloud):
+    """uptime-check (T-190): the cloud's own checker requests the BFF's address from outside, and a
+    sev1 alarm, described like every catalog alarm, goes where the plane's alarms go; nothing is
+    checked until the tool sets the address."""
+    comp = (ROOT / f"{cloud}/uptime-check-composition.yaml").read_text()
+    for f in ("xr.yaml", "observed.yaml"):
+        assert (ROOT / f"{cloud}/render/uptime-check/{f}").is_file()
+    assert "alarm=unreachable severity=sev1" in comp and "{{- if $xr.spec.url" in comp.replace("and ", "")
+    assert {"aws": "HealthCheck", "gcp": "UptimeCheckConfig", "azure": "ApplicationInsightsStandardWebTest"}[cloud] in comp
+    if cloud != "aws":  # AWS's alarms reach the tool through the plane's AlarmRouting, by name
+        assert {"gcp": "$env.alarmChannel", "azure": "$env.alarmActionGroup"}[cloud] in comp
+    rt = doc(ROOT / "apis/uptime-check/resource-type.yaml")
+    assert rt["metadata"]["name"] == "uptime-check" and rt["spec"]["retainPolicy"] == "Delete"
+    assert "url" in rt["spec"]["environmentConfigs"]["openAPIV3Schema"]["properties"]
+
+
+def test_route_53s_alarms_are_in_us_east_1_and_the_plane_routes_them_from_there():
+    comp = (ROOT / "aws/uptime-check-composition.yaml").read_text()
+    assert "region: us-east-1" in comp and "namespace: AWS/Route53" in comp
+    routing = (ROOT / "aws/alarm-routing-composition.yaml").read_text()
+    assert '(list (toString $env.region) "us-east-1")' in routing and "range $r := $regions" in routing
+    assert "provider-aws-route53:" in (ROOT / "aws/provider.yaml").read_text()

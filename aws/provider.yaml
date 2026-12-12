@@ -189,3 +189,22 @@ spec:
   package: xpkg.crossplane.io/crossplane-contrib/provider-kafka:v1.4.2
   runtimeConfigRef:
     name: provider-kafka
+---
+# Route 53 health checks: the uptime-check type (T-190).
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-route53
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-route53
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-route53
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-route53:v2.9.0
+  runtimeConfigRef:
+    name: provider-aws-route53
