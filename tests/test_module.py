@@ -218,7 +218,8 @@ def test_every_resource_gets_its_catalog_alarms(kind, cloud):
             assert g["aligner"] == a["aligner"], f"{kind}/{name}: aligner"
             assert "filter" in g, f"{kind}/{name}: alert policies need the resource's filter"
     # Saying whose they are, which the SDLC tool reads: on AWS named with the data plane's prefix,
-    # which AlarmRouting's EventBridge rule matches; on Google Cloud sent to AlarmRouting's channel.
+    # which AlarmRouting's EventBridge rule matches; on Google Cloud and Azure sent to the plane's
+    # channel (its Pub/Sub topic or event hub, made by the plane's OpenTofu).
     if want:
         assert "valxel product=%s feature=%s resource=%s env=%s consumers=%s" in comp
         assert {"aws": "$alarmBase", "gcp": "$env.alarmChannel", "azure": "$env.alarmActionGroup"}[cloud] in comp
@@ -253,27 +254,21 @@ def test_kafka_access_is_only_what_the_contract_gives():
     assert "provider-kafka:" in (ROOT / "aws/provider.yaml").read_text()
 
 
-def test_alarm_routing_sends_the_prefixed_alarms_to_the_tool():
+def test_alarm_routing_queues_the_prefixed_alarms_in_the_account_for_the_tool():
+    """No credential of ours in the account: EventBridge puts alarm state changes in a queue only
+    this account's rule may send to, kept 14 days, which the tool reads with its own role."""
     comp = (ROOT / "aws/alarm-routing-composition.yaml").read_text()
     assert '"alarmName" (list (dict "prefix" $env.namePrefix))' in comp
-    assert '"CloudWatch Alarm State Change"' in comp and "events:InvokeApiDestination" in comp
+    assert '"CloudWatch Alarm State Change"' in comp and "kind: QueuePolicy" in comp
+    assert '"aws:SourceArn" $ruleArn' in comp and "messageRetentionSeconds: 1209600" in comp
+    for gone in ("APIDestination", "Connection", "tokenSecretRef", "kind: Role"):
+        assert gone not in comp
     xrd = doc(ROOT / "apis/alarm-routing/definition.yaml")
     assert xrd["spec"]["names"]["kind"] == "AlarmRouting"
     for f in ("aws/render/alarm-routing/xr.yaml", "aws/render/alarm-routing/observed.yaml"):
         assert (ROOT / f).is_file()
     providers = (ROOT / "aws/provider.yaml").read_text()
     assert "provider-aws-cloudwatchevents:" in providers
-
-
-def test_alarm_routing_on_google_cloud_sends_to_the_tool():
-    comp = (ROOT / "gcp/alarm-routing-composition.yaml").read_text()
-    assert "type: webhook_basicauth" in comp and '"/signals/cloud-monitoring"' in comp and "passwordSecretRef" in comp
-    for f in ("gcp/render/alarm-routing/xr.yaml", "gcp/render/alarm-routing/observed.yaml"):
-        assert (ROOT / f).is_file()
-    xrd = doc(ROOT / "apis/alarm-routing/definition.yaml")
-    assert "channel" in xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["status"]["properties"]
-    providers = (ROOT / "gcp/provider.yaml").read_text()
-    assert "provider-gcp-monitoring:" in providers
 
 
 def test_google_cloud_access_goes_to_each_component_s_own_service_account():
@@ -297,8 +292,6 @@ def test_azure_access_goes_to_each_component_s_own_identity():
         comp = (ROOT / f"azure/{kind}-composition.yaml").read_text()
         assert "kind: ExtraResources" in comp and "valxel.dev/component: {{ $c.component | quote }}" in comp, kind
         assert "principalId: {{ $pid | quote }}" in comp, kind
-    routing = (ROOT / "azure/alarm-routing-composition.yaml").read_text()
-    assert "useCommonAlertSchema: true" in routing and '"/signals/azure-monitor"' in routing
     assert "provider-azure-insights:" in (ROOT / "azure/provider.yaml").read_text()
 
 
@@ -418,3 +411,28 @@ def test_people_sign_in_with_the_code_flow_and_pkce_only_and_reach_only_the_apis
         assert not pattern.match(bad), bad
     rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
     assert "${environmentConfigs.apps}" in str(rt["spec"]["resources"][0]["template"]["spec"]["redirects"])
+
+
+@pytest.mark.parametrize("cloud", ["aws", "gcp", "azure"])
+def test_an_uptime_check_alarms_the_tool_when_people_cant_reach_the_bff(cloud):
+    """uptime-check (T-190): the cloud's own checker requests the BFF's address from outside, and a
+    sev1 alarm, described like every catalog alarm, goes where the plane's alarms go; nothing is
+    checked until the tool sets the address."""
+    comp = (ROOT / f"{cloud}/uptime-check-composition.yaml").read_text()
+    for f in ("xr.yaml", "observed.yaml"):
+        assert (ROOT / f"{cloud}/render/uptime-check/{f}").is_file()
+    assert "alarm=unreachable severity=sev1" in comp and "{{- if $xr.spec.url" in comp.replace("and ", "")
+    assert {"aws": "HealthCheck", "gcp": "UptimeCheckConfig", "azure": "ApplicationInsightsStandardWebTest"}[cloud] in comp
+    if cloud != "aws":  # AWS's alarms reach the tool through the plane's AlarmRouting, by name
+        assert {"gcp": "$env.alarmChannel", "azure": "$env.alarmActionGroup"}[cloud] in comp
+    rt = doc(ROOT / "apis/uptime-check/resource-type.yaml")
+    assert rt["metadata"]["name"] == "uptime-check" and rt["spec"]["retainPolicy"] == "Delete"
+    assert "url" in rt["spec"]["environmentConfigs"]["openAPIV3Schema"]["properties"]
+
+
+def test_route_53s_alarms_are_in_us_east_1_and_the_plane_routes_them_from_there():
+    comp = (ROOT / "aws/uptime-check-composition.yaml").read_text()
+    assert "region: us-east-1" in comp and "namespace: AWS/Route53" in comp
+    routing = (ROOT / "aws/alarm-routing-composition.yaml").read_text()
+    assert '(list (toString $env.region) "us-east-1")' in routing and "range $r := $regions" in routing
+    assert "provider-aws-route53:" in (ROOT / "aws/provider.yaml").read_text()

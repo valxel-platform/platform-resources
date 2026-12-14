@@ -1,0 +1,124 @@
+# Builds an UptimeCheck on Azure (T-190): can people reach the BFF from outside?
+#
+#   ApplicationInsightsStandardWebTest  in the plane's Application Insights: Azure's test locations
+#                      request the address every 5 minutes, expecting a 200, with the certificate checked
+#   MonitorMetricAlert failing from 2 of 3 locations, severity sev1, to the plane's action group to
+#                      the SDLC tool (alarmActionGroup); none without one
+#
+# Nothing until the binding sets the address (the tool does once the BFF is deployed).
+# Settings come from the data plane's valxel-azure EnvironmentConfig.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: uptime-check-azure
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: UptimeCheck
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-azure
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $hash := printf "%s/%s" $xr.metadata.namespace $xr.metadata.name | sha256sum | trunc 12 }}
+            {{- $tags := merge (dict) (default (dict) $xr.spec.tags) (default (dict) $env.tags) }}
+            {{- $base := printf "%s-%s-%s" $env.namePrefix ($xr.metadata.name | lower | trunc 30 | trimSuffix "-") $hash }}
+            {{- if and $xr.spec.url $env.applicationInsightsId }}
+            {{- $testId := "" }}
+            {{- with getComposedResource . "check" }}{{- $testId = dig "status" "atProvider" "id" "" . }}{{- end }}
+            ---
+            apiVersion: insights.azure.m.upbound.io/v1beta1
+            kind: ApplicationInsightsStandardWebTest
+            metadata:
+              name: {{ $xr.metadata.name }}
+              annotations:
+                {{ setResourceNameAnnotation "check" }}
+                crossplane.io/external-name: {{ $base | quote }}
+            spec:
+              forProvider:
+                resourceGroupName: {{ $env.resourceGroup | quote }}
+                location: {{ $env.location | quote }}
+                applicationInsightsId: {{ $env.applicationInsightsId | quote }}
+                geoLocations: [us-va-ash-azr, us-tx-sn1-azr, emea-nl-ams-azr]
+                frequency: 300
+                timeout: 30
+                enabled: true
+                retryEnabled: true
+                request:
+                  url: {{ $xr.spec.url | quote }}
+                  httpVerb: GET
+                  followRedirectsEnabled: false
+                validationRules:
+                  expectedStatusCode: 200
+                  sslCheckEnabled: true
+                  sslCertRemainingLifetime: 7
+                tags:
+                  {{ printf "hidden-link:%s" $env.applicationInsightsId | quote }}: Resource
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- if and $testId $env.alarmActionGroup }}
+            {{- $who := printf "valxel product=%s feature=%s resource=%s env=%s consumers=%s"
+                  (index $tags "valxel:product" | default "-") (index $tags "valxel:feature" | default "-")
+                  (index $tags "valxel:resource" | default $xr.metadata.name) ($env.environment | default "-")
+                  $xr.spec.component }}
+            ---
+            apiVersion: insights.azure.m.upbound.io/v1beta1
+            kind: MonitorMetricAlert
+            metadata:
+              name: {{ printf "%s-unreachable" $xr.metadata.name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation "alarm-unreachable" }}
+                crossplane.io/external-name: {{ printf "%s-unreachable" $base | quote }}
+            spec:
+              forProvider:
+                resourceGroupName: {{ $env.resourceGroup | quote }}
+                scopes: [{{ $testId | quote }}, {{ $env.applicationInsightsId | quote }}]
+                description: {{ printf "%s alarm=unreachable severity=sev1\nPeople can't reach %s from outside: Azure's test locations fail at %s (DNS, TLS, the gateway or the BFF)." $who $xr.spec.component $xr.spec.url | quote }}
+                severity: 0
+                frequency: PT1M
+                windowSize: PT5M
+                autoMitigate: true
+                applicationInsightsWebTestLocationAvailabilityCriteria:
+                  webTestId: {{ $testId | quote }}
+                  componentId: {{ $env.applicationInsightsId | quote }}
+                  failedLocationCount: 2
+                action:
+                  - actionGroupId: {{ $env.alarmActionGroup | quote }}
+                tags:
+                  {{- range $k, $v := $tags }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- end }}
+            {{- if $testId }}
+            ---
+            apiVersion: platform.valxel.dev/v1alpha1
+            kind: UptimeCheck
+            status:
+              id: {{ $testId | quote }}
+            {{- end }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready

@@ -1,0 +1,12 @@
+# An UptimeCheck as the SDLC tool binds it once the BFF is deployed, for `crossplane composition render`.
+apiVersion: platform.valxel.dev/v1alpha1
+kind: UptimeCheck
+metadata:
+  name: agtech-bff-uptime
+  namespace: dp-agtech-development
+spec:
+  component: agtech-bff
+  url: https://agtech-bff.development.agtech.example/auth/me
+  tags:
+    valxel_product: ag
+    valxel_resource: agtech-bff-uptime
