@@ -13,6 +13,7 @@ data:
   kmsKeyArn: arn:aws:kms:us-east-2:111111111111:key/0b5c-example
   permissionsBoundaryArn: arn:aws:iam::111111111111:policy/valxel-workload-boundary
   alarmTopicArn: arn:aws:sns:us-east-2:111111111111:vx-platform-alarms
+  containerLogGroup: /aws/containerinsights/vx-agtech-development/application
   accessLogBucket: vx-access-logs-111111111111
   # The environment's Kafka (kafka-topic, kafka-user): MSK with IAM in production.
   kafka:

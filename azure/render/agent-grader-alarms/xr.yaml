@@ -1,0 +1,11 @@
+# An AgentGraderAlarms as the SDLC tool binds it with an agent, for `crossplane composition render`.
+apiVersion: platform.valxel.dev/v1alpha1
+kind: AgentGraderAlarms
+metadata:
+  name: agtech-agent-grader
+  namespace: dp-agtech-development
+spec:
+  component: agtech-agent
+  tags:
+    valxel:product: AG
+    valxel:resource: agtech-agent-grader

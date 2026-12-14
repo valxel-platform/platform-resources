@@ -42,6 +42,9 @@ data:
   # The plane's Application Insights (platform-foundation azure-data-plane): uptime checks' web tests
   # live in it. Empty: no uptime checks.
   applicationInsightsId: ""
+  # The Log Analytics workspace the cluster's container logs go to (ContainerLogV2), by resource ID.
+  # Empty: no log-based alarms (agent-grader-alarms).
+  logAnalyticsWorkspaceId: ""
   # Tags on every resource, on top of the product, feature and data class tags each carries.
   tags:
     valxel:managed-by: crossplane

@@ -1,0 +1,51 @@
+# Is an agent's eval grader working (Valxel ADR 0017), as an OpenChoreo ClusterResourceType. Apply on
+# the control plane. The SDLC tool adds one per agent; nobody picks it from the catalog. Bound like
+# any Resource, in every environment the agent runs in.
+apiVersion: openchoreo.dev/v1alpha1
+kind: ClusterResourceType
+metadata:
+  name: agent-grader-alarms
+  annotations:
+    openchoreo.dev/description: >-
+      The cloud's log alerts on an agent's eval grader: down, silent while the agent runs, failing to
+      send or to read runs, backed up. They reach the SDLC tool like every catalog alarm.
+spec:
+  parameters:
+    openAPIV3Schema:
+      type: object
+      required: [component]
+      properties:
+        component:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+        tags:
+          type: object
+          default: {}
+          additionalProperties: {type: string}
+
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      properties:
+        size:
+          type: string
+          enum: [small, medium, large]
+          default: small
+
+  # Nothing stored that outlives it.
+  retainPolicy: Delete
+
+  resources:
+    - id: instance
+      readyWhen: "${has(applied.instance.status.conditions) && applied.instance.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')}"
+      template:
+        apiVersion: platform.valxel.dev/v1alpha1
+        kind: AgentGraderAlarms
+        metadata:
+          name: ${metadata.name}
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          component: ${parameters.component}
+          tags: ${parameters.tags}
+          size: ${environmentConfigs.size}

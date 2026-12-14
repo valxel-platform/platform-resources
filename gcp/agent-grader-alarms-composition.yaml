@@ -1,0 +1,163 @@
+# Builds an agent's AgentGraderAlarms on Google Cloud (Valxel ADR 0017): is its eval grader working?
+#
+#   Metric       a log-based metric per marker the grader and the agent log (apis/agent-grader-alarms),
+#                counting the container lines that carry it
+#   AlertPolicy  five, described like every catalog alarm, to the plane's channel to the SDLC tool
+#                (alarmChannel); none without one
+#
+#     grader-down            no `alive` line for 15 minutes
+#     grader-silent          the agent finished runs in 30 minutes and the grader graded none
+#     grader-signals-failing a send to the SDLC tool failed in 15 minutes
+#     grader-cant-read-runs  more than 5 runs it couldn't read in 15 minutes
+#     grader-backlog         over 100 runs waiting for 15 minutes
+#
+# Settings come from the data plane's valxel-gcp EnvironmentConfig.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: agent-grader-alarms-gcp
+spec:
+  compositeTypeRef:
+    apiVersion: platform.valxel.dev/v1alpha1
+    kind: AgentGraderAlarms
+  mode: Pipeline
+  pipeline:
+    - step: load-settings
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          environmentConfigs:
+            - type: Reference
+              ref:
+                name: valxel-gcp
+
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $env := index .context "apiextensions.crossplane.io/environment" }}
+            {{- $agent := $xr.spec.component }}
+            {{- $nsHash := $xr.metadata.namespace | sha256sum | trunc 8 }}
+            {{- $labels := merge (dict) (default (dict) $xr.spec.tags) (default (dict) $env.labels) }}
+            {{- $base := printf "%s%s-%s" $env.namePrefix $xr.metadata.name $nsHash }}
+            {{- $base = regexReplaceAll "-+" (regexReplaceAll "[^a-z0-9-]" (lower $base) "-") "-" | trunc 50 | trimSuffix "-" }}
+            {{- $who := printf "valxel product=%s feature=%s resource=%s env=%s consumers=%s"
+                  (index $labels "valxel_product" | default "-" | upper) (index $labels "valxel_feature" | default "-" | upper)
+                  (index $labels "valxel_resource" | default $xr.metadata.name) ($env.environment | default "-") $agent }}
+            {{- $metric := dict }}
+            {{- range $m := list "evals.alive" "evals.graded" "evals.signals_failed" "evals.fetch_failed" "evals.backlog" "agent.run_finished" }}
+            {{- $name := printf "%s-%s" $base (replace "." "-" (replace "_" "-" $m)) }}
+            {{- $_ := set $metric $m (printf "logging.googleapis.com/user/%s" $name) }}
+            ---
+            apiVersion: logging.gcp.m.upbound.io/v1beta1
+            kind: Metric
+            metadata:
+              name: {{ printf "%s-%s" $xr.metadata.name (replace "." "-" (replace "_" "-" $m)) | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "metric-%s" $m) }}
+                crossplane.io/external-name: {{ $name | quote }}
+            spec:
+              forProvider:
+                project: {{ $env.project | quote }}
+                filter: {{ printf "resource.type=\"k8s_container\" AND jsonPayload.message:\"valxel.%s agent=%s\"" $m $agent | quote }}
+                metricDescriptor:
+                  metricKind: DELTA
+                  valueType: INT64
+            {{- end }}
+            {{- if $env.alarmChannel }}
+            {{- $sum := list (dict "alignmentPeriod" "300s" "perSeriesAligner" "ALIGN_SUM" "crossSeriesReducer" "REDUCE_SUM") }}
+            {{- $alarms := list
+                  (dict "name" "grader-down" "sev" "sev2" "level" "ERROR" "absent" (index $metric "evals.alive") "duration" "900s"
+                        "says" "The eval grader hasn't reported for 15 minutes: production runs aren't being checked. Look at the grader's pod.")
+                  (dict "name" "grader-signals-failing" "sev" "sev2" "level" "ERROR" "over" (index $metric "evals.signals_failed") "threshold" 0 "duration" "0s"
+                        "says" "The eval grader can't send to the SDLC tool: violations aren't reaching on-call. Check EVALS_SIGNALS_URL, the token and the grader's egress.")
+                  (dict "name" "grader-cant-read-runs" "sev" "sev2" "level" "ERROR" "over" (index $metric "evals.fetch_failed") "threshold" 5 "duration" "0s" "window" "900s"
+                        "says" "The eval grader can't read runs from the agent: check its client and the agent:evals-read scope.")
+                  (dict "name" "grader-backlog" "sev" "sev3" "level" "WARNING" "over" (index $metric "evals.backlog") "threshold" 0 "duration" "900s"
+                        "says" "More than 100 runs have waited for the eval grader for 15 minutes.") }}
+            {{- range $a := $alarms }}
+            ---
+            apiVersion: monitoring.gcp.m.upbound.io/v1beta1
+            kind: AlertPolicy
+            metadata:
+              name: {{ printf "%s-%s" $xr.metadata.name $a.name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "alarm-%s" $a.name) }}
+            spec:
+              forProvider:
+                project: {{ $env.project | quote }}
+                displayName: {{ printf "%s-%s" $base $a.name | quote }}
+                combiner: OR
+                severity: {{ $a.level }}
+                conditions:
+                  - displayName: {{ $a.name }}
+                    {{- if $a.absent }}
+                    conditionAbsent:
+                      filter: {{ printf "metric.type=\"%s\" AND resource.type=\"k8s_container\"" $a.absent | quote }}
+                      duration: {{ $a.duration }}
+                      aggregations: {{ $sum | toJson }}
+                    {{- else }}
+                    conditionThreshold:
+                      filter: {{ printf "metric.type=\"%s\" AND resource.type=\"k8s_container\"" $a.over | quote }}
+                      comparison: COMPARISON_GT
+                      thresholdValue: {{ $a.threshold }}
+                      duration: {{ $a.duration }}
+                      aggregations: {{ list (dict "alignmentPeriod" (default "300s" $a.window) "perSeriesAligner" "ALIGN_SUM" "crossSeriesReducer" "REDUCE_SUM") | toJson }}
+                    {{- end }}
+                documentation:
+                  content: {{ printf "%s alarm=%s severity=%s\n%s" $who $a.name $a.sev $a.says | quote }}
+                  mimeType: text/markdown
+                notificationChannels: [{{ $env.alarmChannel | quote }}]
+                userLabels:
+                  {{- range $k, $v := $labels }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- end }}
+            ---
+            apiVersion: monitoring.gcp.m.upbound.io/v1beta1
+            kind: AlertPolicy
+            metadata:
+              name: {{ printf "%s-grader-silent" $xr.metadata.name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation "alarm-grader-silent" }}
+            spec:
+              forProvider:
+                project: {{ $env.project | quote }}
+                displayName: {{ printf "%s-grader-silent" $base | quote }}
+                combiner: AND
+                severity: ERROR
+                conditions:
+                  - displayName: the agent finished runs
+                    conditionThreshold:
+                      filter: {{ printf "metric.type=\"%s\" AND resource.type=\"k8s_container\"" (index $metric "agent.run_finished") | quote }}
+                      comparison: COMPARISON_GT
+                      thresholdValue: 0
+                      duration: 0s
+                      aggregations: {{ list (dict "alignmentPeriod" "1800s" "perSeriesAligner" "ALIGN_SUM" "crossSeriesReducer" "REDUCE_SUM") | toJson }}
+                  - displayName: the grader graded none
+                    conditionAbsent:
+                      filter: {{ printf "metric.type=\"%s\" AND resource.type=\"k8s_container\"" (index $metric "evals.graded") | quote }}
+                      duration: 1800s
+                      aggregations: {{ $sum | toJson }}
+                documentation:
+                  content: {{ printf "%s alarm=grader-silent severity=sev2\nThe agent finished runs in the last 30 minutes and the eval grader graded none: its spans aren't reaching the grader (EVALS_OTLP_ENDPOINT, the network policy)." $who | quote }}
+                  mimeType: text/markdown
+                notificationChannels: [{{ $env.alarmChannel | quote }}]
+                userLabels:
+                  {{- range $k, $v := $labels }}
+                  {{ $k | quote }}: {{ $v | toString | quote }}
+                  {{- end }}
+            {{- end }}
+
+    - step: ready
+      functionRef:
+        name: function-auto-ready
