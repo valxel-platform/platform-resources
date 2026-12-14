@@ -54,8 +54,8 @@ spec:
                   (index $tags "valxel:product" | default "-") (index $tags "valxel:feature" | default "-")
                   (index $tags "valxel:resource" | default $xr.metadata.name) ($env.environment | default "-") $agent }}
             {{- if and $env.logAnalyticsWorkspaceId $env.alarmActionGroup }}
-            {{- $count := printf "ContainerLogV2 | where LogMessage has \"valxel.%%s agent=%s\" | summarize n = count()" $agent }}
-            {{- $silent := printf "ContainerLogV2 | where LogMessage has_any (\"valxel.agent.run_finished agent=%s\", \"valxel.evals.graded agent=%s\") | summarize finished = countif(LogMessage has \"run_finished\"), graded = countif(LogMessage has \"evals.graded\") | where finished > 0 and graded == 0 | project n = 1" $agent $agent }}
+            {{- $count := printf "ContainerLogV2 | where LogMessage has \"valxel.%%s agent=%s\" | summarize hits = count()" $agent }}
+            {{- $silent := printf "ContainerLogV2 | where LogMessage has_any (\"valxel.agent.run_finished agent=%s\", \"valxel.evals.graded agent=%s\") | summarize finished = countif(LogMessage has \"run_finished\"), graded = countif(LogMessage has \"evals.graded\") | where finished > 0 and graded == 0 | project hits = 1" $agent $agent }}
             {{- $alarms := list
                   (dict "name" "grader-down" "sev" "sev2" "level" 1 "query" (printf $count "evals.alive") "op" "LessThan" "threshold" 1 "window" "PT15M"
                         "says" "The eval grader hasn't reported for 15 minutes: production runs aren't being checked. Look at the grader's pod.")
@@ -89,7 +89,7 @@ spec:
                 criteria:
                   - query: {{ $a.query | quote }}
                     timeAggregationMethod: Total
-                    metricMeasureColumn: "n"
+                    metricMeasureColumn: hits
                     operator: {{ $a.op }}
                     threshold: {{ $a.threshold }}
                     failingPeriods:
