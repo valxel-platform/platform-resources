@@ -89,14 +89,14 @@ spec:
                 criteria:
                   - query: {{ $a.query | quote }}
                     timeAggregationMethod: Total
-                    metricMeasureColumn: n
+                    metricMeasureColumn: "n"
                     operator: {{ $a.op }}
                     threshold: {{ $a.threshold }}
                     failingPeriods:
-                      - minimumFailingPeriodsToTriggerAlert: 1
-                        numberOfEvaluationPeriods: 1
+                      minimumFailingPeriodsToTriggerAlert: 1
+                      numberOfEvaluationPeriods: 1
                 action:
-                  - actionGroups: [{{ $env.alarmActionGroup | quote }}]
+                  actionGroups: [{{ $env.alarmActionGroup | quote }}]
                 tags:
                   {{- range $k, $v := $tags }}
                   {{ $k | quote }}: {{ $v | toString | quote }}

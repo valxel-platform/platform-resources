@@ -64,10 +64,10 @@ spec:
               name: {{ printf "%s-%s" $xr.metadata.name (replace "." "-" (replace "_" "-" $m)) | trunc 63 | trimSuffix "-" }}
               annotations:
                 {{ setResourceNameAnnotation (printf "metric-%s" $m) }}
+                crossplane.io/external-name: {{ $name | quote }}
             spec:
               forProvider:
                 project: {{ $env.project | quote }}
-                name: {{ $name | quote }}
                 filter: {{ printf "resource.type=\"k8s_container\" AND jsonPayload.message:\"valxel.%s agent=%s\"" $m $agent | quote }}
                 metricDescriptor:
                   metricKind: DELTA

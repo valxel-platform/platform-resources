@@ -70,10 +70,10 @@ spec:
                 logGroupName: {{ $env.containerLogGroup | quote }}
                 pattern: {{ printf "\"valxel.%s agent=%s\"" $m $agent | quote }}
                 metricTransformation:
-                  - name: {{ printf "%s.%s" $agent $m | quote }}
-                    namespace: {{ $ns | quote }}
-                    value: "1"
-                    defaultValue: "0"
+                  name: {{ printf "%s.%s" $agent $m | quote }}
+                  namespace: {{ $ns | quote }}
+                  value: "1"
+                  defaultValue: "0"
             {{- end }}
             {{- $alarms := list
                   (dict "name" "grader-down" "sev" "sev2" "metric" "evals.alive" "stat" "Sum" "period" 300 "periods" 3 "op" "LessThanThreshold" "threshold" 1 "missing" "breaching"
@@ -130,17 +130,17 @@ spec:
                   - id: finished
                     returnData: false
                     metric:
-                      - namespace: {{ $ns | quote }}
-                        metricName: {{ printf "%s.agent.run_finished" $agent | quote }}
-                        period: 1800
-                        stat: Sum
+                      namespace: {{ $ns | quote }}
+                      metricName: {{ printf "%s.agent.run_finished" $agent | quote }}
+                      period: 1800
+                      stat: Sum
                   - id: graded
                     returnData: false
                     metric:
-                      - namespace: {{ $ns | quote }}
-                        metricName: {{ printf "%s.evals.graded" $agent | quote }}
-                        period: 1800
-                        stat: Sum
+                      namespace: {{ $ns | quote }}
+                      metricName: {{ printf "%s.evals.graded" $agent | quote }}
+                      period: 1800
+                      stat: Sum
                   - id: silent
                     expression: "IF(finished > 0 AND FILL(graded, 0) == 0, 1, 0)"
                     label: silent
