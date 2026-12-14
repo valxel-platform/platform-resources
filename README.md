@@ -221,6 +221,18 @@ alarms go. On AWS that alarm is in us-east-1, where Route 53's metrics are, so t
 AlarmRouting routes us-east-1 as well as its own region. On Azure the test lives in the plane's
 Application Insights (`applicationInsightsId` in `valxel-azure`).
 
+## Agent grader alarms
+
+`agent-grader-alarms` (Valxel ADR 0017) watches an agent's eval grader with the cloud's own log
+alarms. The grader logs fixed lines with no content (`valxel.evals.alive agent=<agent>` every 5
+minutes, and `graded`, `signals_failed`, `fetch_failed`, `backlog`), the agent logs
+`valxel.agent.run_finished agent=<agent>`, and the cloud counts them: CloudWatch Logs metric filters
+on the container log group (`containerLogGroup` in `valxel-aws`), Cloud Logging log-based metrics, or
+Log Analytics queries on `ContainerLogV2` (`logAnalyticsWorkspaceId` in `valxel-azure`). Five alarms
+(`grader-down`, `grader-silent`, `grader-signals-failing`, `grader-cant-read-runs`, `grader-backlog`)
+carry the usual first line, with the agent as consumer, and go where the plane's alarms go. The SDLC
+tool adds one per agent; it has nothing to set per environment.
+
 ## Self-hosted error tracking
 
 `observability/glitchtip/` runs GlitchTip in a product's own project, for products whose error

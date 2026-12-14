@@ -24,6 +24,9 @@ data:
   permissionsBoundaryArn: arn:aws:iam::<account-id>:policy/valxel-workload-boundary
   # Optional: an SNS topic for alarms (dead-letter queues). Empty: no alarms.
   alarmTopicArn: ""
+  # The CloudWatch log group the cluster's container logs go to (Container Insights:
+  # /aws/containerinsights/<cluster>/application). Empty: no log-based alarms (agent-grader-alarms).
+  containerLogGroup: ""
   # Optional: a bucket for S3 access logs. Empty: no access logs.
   accessLogBucket: ""
   # The environment's Kafka, for kafka-topic and kafka-user. Production: Amazon MSK with IAM access

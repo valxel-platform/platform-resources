@@ -1,0 +1,49 @@
+# The AgentGraderAlarms API: is an agent's eval grader working? The grader (template-agent
+# evals/grader.py, Valxel ADR 0017) runs beside each agent in every environment and logs fixed markers,
+# never content:
+#
+#   valxel.evals.alive agent=<agent>          every 5 minutes while it runs
+#   valxel.evals.graded agent=<agent>         a run graded
+#   valxel.evals.signals_failed agent=<agent> a send to the SDLC tool failed
+#   valxel.evals.fetch_failed agent=<agent>   it couldn't read a run from the agent
+#   valxel.evals.backlog agent=<agent>        more than 100 runs waiting
+#
+# and the agent logs `valxel.agent.run_finished agent=<agent>` when a run ends. The cloud's own log
+# alerts on those lines raise five alarms, described like every catalog alarm, that reach the tool
+# through the plane's alarm queue: the platform watches the grader, the tool only listens. The
+# agent-grader-alarms ClusterResourceType creates one per agent in each environment it is bound to;
+# the SDLC tool adds it with the agent. aws/, gcp/ and azure/agent-grader-alarms-composition.yaml build it.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: agentgraderalarms.platform.valxel.dev
+spec:
+  scope: Namespaced
+  group: platform.valxel.dev
+  names:
+    kind: AgentGraderAlarms
+    plural: agentgraderalarms
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [component]
+              properties:
+                component:
+                  type: string
+                  description: The agent whose grader is watched (its OpenChoreo component).
+                  pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+                tags:
+                  type: object
+                  default: {}
+                  additionalProperties: {type: string}
+                size:
+                  type: string
+                  description: Unused; every binding has one.
+                  default: small

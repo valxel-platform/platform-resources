@@ -112,6 +112,25 @@ spec:
   runtimeConfigRef:
     name: provider-aws-cloudwatch
 ---
+# Log metric filters on the container log group (agent-grader-alarms).
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-cloudwatchlogs
+spec:
+  serviceAccountTemplate:
+    metadata:
+      name: provider-aws-cloudwatchlogs
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-cloudwatchlogs
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-cloudwatchlogs:v2.9.0
+  runtimeConfigRef:
+    name: provider-aws-cloudwatchlogs
+---
 apiVersion: pkg.crossplane.io/v1beta1
 kind: DeploymentRuntimeConfig
 metadata:

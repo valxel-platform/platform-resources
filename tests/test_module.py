@@ -430,6 +430,39 @@ def test_an_uptime_check_alarms_the_tool_when_people_cant_reach_the_bff(cloud):
     assert "url" in rt["spec"]["environmentConfigs"]["openAPIV3Schema"]["properties"]
 
 
+GRADER_ALARMS = ("grader-down", "grader-silent", "grader-signals-failing", "grader-cant-read-runs", "grader-backlog")
+
+
+@pytest.mark.parametrize("cloud", ["aws", "gcp", "azure"])
+def test_an_agents_grader_alarms_are_the_clouds_log_alarms_on_its_markers(cloud):
+    """agent-grader-alarms (Valxel ADR 0017): the cloud counts the fixed lines the grader and the
+    agent log, and five alarms, described like every catalog alarm and naming the agent as their
+    consumer, go where the plane's alarms go; nothing without the plane's log store."""
+    comp = (ROOT / f"{cloud}/agent-grader-alarms-composition.yaml").read_text()
+    assert (ROOT / f"{cloud}/render/agent-grader-alarms/xr.yaml").is_file()
+    for alarm in GRADER_ALARMS:
+        assert alarm in comp, alarm
+    assert 'consumers=%s"' in comp and "alarm=%s severity=%s" in comp
+    for marker in ("evals.alive", "evals.graded", "agent.run_finished"):
+        assert marker in comp, marker
+    gate = {"aws": "{{- if $env.containerLogGroup }}", "gcp": "{{- if $env.alarmChannel }}",
+            "azure": "{{- if and $env.logAnalyticsWorkspaceId $env.alarmActionGroup }}"}[cloud]
+    assert gate in comp
+    kinds = {"aws": ("kind: MetricFilter\n", "kind: MetricAlarm\n"), "gcp": ("kind: Metric\n", "kind: AlertPolicy\n"),
+             "azure": ("kind: MonitorScheduledQueryRulesAlertV2\n",)}[cloud]
+    assert all(k in comp for k in kinds), kinds
+    if cloud == "aws":  # a grader that stops logging is down: no data breaches
+        assert '"missing" "breaching"' in comp
+        assert "provider-aws-cloudwatchlogs:" in (ROOT / "aws/provider.yaml").read_text()
+    if cloud == "gcp":
+        assert "conditionAbsent" in comp and "provider-gcp-logging:" in (ROOT / "gcp/provider.yaml").read_text()
+    rt = doc(ROOT / "apis/agent-grader-alarms/resource-type.yaml")
+    assert rt["metadata"]["name"] == "agent-grader-alarms" and rt["spec"]["retainPolicy"] == "Delete"
+    xrd = doc(ROOT / "apis/agent-grader-alarms/definition.yaml")
+    spec = xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
+    assert set(spec) == set(rt["spec"]["parameters"]["openAPIV3Schema"]["properties"]) | {"size"}
+
+
 def test_route_53s_alarms_are_in_us_east_1_and_the_plane_routes_them_from_there():
     comp = (ROOT / "aws/uptime-check-composition.yaml").read_text()
     assert "region: us-east-1" in comp and "namespace: AWS/Route53" in comp
