@@ -271,6 +271,16 @@ def test_alarm_routing_queues_the_prefixed_alarms_in_the_account_for_the_tool():
     assert "provider-aws-cloudwatchevents:" in providers
 
 
+def test_alarm_routing_also_queues_the_accounts_high_and_critical_security_findings():
+    """Inspector and GuardDuty findings take the same rule and queue (agentic-sdlc tracker S-16):
+    one pattern with $or, so the queue policy's source-rule condition still holds."""
+    comp = (ROOT / "aws/alarm-routing-composition.yaml").read_text()
+    assert '$pattern := dict "$or" (list $alarms $inspector $guardduty)' in comp
+    assert '"Inspector2 Finding"' in comp and '(list "HIGH" "CRITICAL")' in comp
+    assert '"GuardDuty Finding"' in comp and '(dict "numeric" (list ">=" 7))' in comp
+    assert comp.count("kind: Rule") == 1 and comp.count("kind: Queue\n") == 1
+
+
 def test_google_cloud_access_goes_to_each_component_s_own_service_account():
     """Every gcp/ Composition grants to the account workload-identity makes for the component."""
     wi = (ROOT / "gcp/workload-identity-composition.yaml").read_text()
