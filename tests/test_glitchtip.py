@@ -90,7 +90,7 @@ def _crd_schemas() -> dict:
 
     names = ["resources", "resourcereleasebindings", "components", "workloads"]
     local = os.environ.get("OPENCHOREO_CRDS")
-    ref = os.environ.get("OPENCHOREO_REF", "main")
+    ref = os.environ.get("OPENCHOREO_REF", "v1.3.5")  # a release: main renamed the API group to openriti.dev
     out = {}
     for n in names:
         if local:

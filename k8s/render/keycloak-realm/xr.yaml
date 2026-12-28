@@ -16,6 +16,9 @@ spec:
     - audience: emr-triage
       permissions: []
       calls: [emr-agentic]
+    - audience: emr-billing      # nothing calls it: no token may reach it (tests/live_realm.py)
+      permissions: [billing.write]
+      calls: []
   apps:
     - client: emr-bff
       kind: web
@@ -29,11 +32,15 @@ spec:
       redirectUris: [https://emr-bff.development.example.test/login/oauth2/code/keycloak]
       postLogoutRedirectUris: ["https://emr-bff.development.example.test/*"]
       webOrigins: [https://emr-bff.development.example.test]
+    emr-mobile:
+      redirectUris: ["com.example.emr:/oauth2redirect"]
   roles:
     - name: Intake clerk
       permissions: [intake.read, intake.write]
     - name: Triage nurse
       permissions: [intake.read, triage.run]
+    - name: Billing clerk
+      permissions: [billing.write]
   tags:
     valxel:product: EMR
     valxel:data-class: phi

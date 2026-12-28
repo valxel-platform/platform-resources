@@ -63,15 +63,18 @@ product whose design says who may call its APIs (its `## Access` section, approv
 it like any Resource. `k8s/keycloak-realm-composition.yaml` builds, in the environment's own Keycloak,
 through provider-keycloak (`k8s/provider-keycloak.yaml`):
 
-- a realm `<product>-<environment>` with 5-minute access tokens and no self-registration, kept when
+- a realm `<product>-<environment>` with 5-minute access tokens, no self-registration, a lockout after
+  5 failed sign-ins, refresh tokens usable once, and sign-ins and admin changes recorded, kept when
   its binding goes (people's role assignments live in it);
 - a confidential client per API, with no browser, password or service-account flow, its secret in
   the Secret `<audience>-keycloak` of the cell namespace;
 - each API's permissions as roles of its client, and each of the product's roles as a realm role
   composed of them;
 - an audience mapper on a caller's client for each API it may call, with standard token exchange
-  turned on only for clients that call another API.
-
+  turned on only for clients that call another API;
+- full scope off on every client, and a scope mapping for each permission of each API it may call, so
+  its tokens carry those and nothing else. Product role names (`realm_access.roles`) aren't in tokens:
+  an API decides by its permissions. CI signs in to a real Keycloak to check (`tests/live_realm.py`);
 - a client for each app where people sign in: a web app's BFF (confidential, its secret in
   `<client>-keycloak`) or a mobile app (public), both with the authorization code flow and PKCE
   only, and an audience mapper for each API the app calls. Their sign-in addresses differ per
