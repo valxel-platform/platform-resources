@@ -395,6 +395,12 @@ def test_a_realm_keeps_its_people_and_exchanges_only_where_the_design_says():
     assert "kind: AudienceProtocolMapper" in text and "includedClientAudience: {{ $target | quote }}" in text
     assert "clientSecret" not in text and "writeConnectionSecretToRef" in text
     assert 'accessTokenLifespan: "5m"' in text
+    # What tokens then carry is checked in a real Keycloak: tests/live_realm.py (CI, on the rendered realm).
+    assert text.count("kind: Client\n") == text.count("fullScopeAllowed: false") == 2
+    assert text.count('{{- template "callScope"') == 2 and "kind: RoleMapper" in text
+    for hardening in ("revokeRefreshToken: true", "maxLoginFailures: 5", "passwordPolicy:", "eventsEnabled: true",
+                      "adminEventsEnabled: true", "adminEventsDetailsEnabled: false"):
+        assert hardening in text, hardening
     rt = doc(ROOT / "apis/keycloak-realm/resource-type.yaml")
     assert rt["spec"]["retainPolicy"] == "Retain"
     assert "provider-keycloak:" in (ROOT / "k8s/provider-keycloak.yaml").read_text()

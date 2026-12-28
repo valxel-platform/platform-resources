@@ -70,6 +70,12 @@ jobs:
               echo "$flavour/$kind: $(grep -c '^kind:' "out/$flavour-$kind-later.yaml") objects once reported"
             done
           done
+      - name: Sign in to the rendered realm in a real Keycloak
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:18080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4.0 start-dev
+          curl -sSf -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:18080/realms/master
+          python3 tests/live_realm.py out/k8s-keycloak-realm-first.yaml k8s/render/keycloak-realm/xr.yaml http://127.0.0.1:18080
       - name: Validate against the provider and XRD schemas
         run: |
           # One YAML stream: each file's documents, separated.

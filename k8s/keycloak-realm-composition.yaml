@@ -2,8 +2,10 @@
 # (platform-foundation gitops/platform/keycloak), through provider-keycloak (k8s/provider-keycloak.yaml).
 #
 #   Realm       <realm>-<environment>: short access tokens (5 minutes, so a removed role stops
-#               working soon), TLS outside the cluster, no self-registration. Kept when the
-#               Kubernetes object goes (no Delete): people's role assignments live in it.
+#               working soon), TLS outside the cluster, no self-registration, repeated failed
+#               sign-ins locked out, a refresh token usable once, and sign-ins and admin changes
+#               recorded (RealmEvents). The same settings as platform-security's realm.py. Kept when
+#               the Kubernetes object goes (no Delete): people's role assignments live in it.
 #   Client      one per API, confidential, with no browser, password or service-account flow: it
 #               only receives people's tokens, and exchanges them (RFC 8693, Keycloak's standard
 #               token exchange) only if the design lets it call another API. Its secret goes to the
@@ -14,6 +16,10 @@
 #   AudienceProtocolMapper   on a caller's client, one per API it may call: Keycloak refuses to
 #               exchange a token for an audience the caller's tokens can't carry, so a client
 #               without the mapper can't reach that API with anyone's token.
+#   RoleMapper  on a caller's client, one per permission of each API it may call. Full scope is off
+#               on every client, so its tokens carry those permissions and no others. Without this
+#               Keycloak puts every API the person has a role for in the token's audience,
+#               whatever the audience mappers say. Deleted with the call it stands for.
 #   Sign-in     each app where people sign in: a web app's BFF as a confidential client (its
 #               secret in <client>-keycloak), a mobile app as a public one, both with the
 #               authorization code flow and PKCE only, and an audience mapper for each API it
@@ -80,7 +86,50 @@ spec:
                 accessTokenLifespan: "5m"
                 sslRequired: external
                 registrationAllowed: false
+                revokeRefreshToken: true
+                refreshTokenMaxReuse: 0
+                passwordPolicy: "length(12) and notUsername and notEmail and passwordHistory(5)"
+                securityDefenses:
+                  bruteForceDetection:
+                    maxLoginFailures: 5
+            ---
+            apiVersion: realm.keycloak.m.crossplane.io/v1alpha1
+            kind: RealmEvents
+            metadata:
+              name: {{ printf "%s-events" $name | trunc 63 | trimSuffix "-" }}
+              annotations:
+                {{ setResourceNameAnnotation "realm-events" }}
+            spec:
+              managementPolicies: {{ $keep | toJson }}
+              providerConfigRef: {{ $pc | toJson }}
+              forProvider:
+                realmIdRef: {{ $realmRef | toJson }}
+                eventsEnabled: true
+                adminEventsEnabled: true
+                adminEventsDetailsEnabled: false
             {{- $permRefs := dict }}
+            {{- $permsOf := dict }}
+            {{- range $api := $xr.spec.apis }}{{ $_ := set $permsOf $api.audience (default (list) $api.permissions) }}{{ end }}
+            {{- /* A caller's tokens carry the permissions of the APIs it may call, and no others. */}}
+            {{- define "callScope" }}
+            {{- $c := . }}
+            {{- range $perm := default (list) (get $c.permsOf $c.target) }}
+            {{- $key := printf "%s-%s-%s" $c.caller $c.target $perm }}
+            ---
+            apiVersion: client.keycloak.m.crossplane.io/v1alpha1
+            kind: RoleMapper
+            metadata:
+              name: {{ printf "%s-scope-%s" ($c.name | trunc 40 | trimSuffix "-") ($key | sha256sum | trunc 12) }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "scope-%s" $key) }}
+            spec:
+              providerConfigRef: {{ $c.pc | toJson }}
+              forProvider:
+                realmIdRef: {{ $c.realmRef | toJson }}
+                clientIdRef: {{ dict "name" $c.client | toJson }}
+                roleIdRef: {{ dict "name" (printf "%s-perm-%s-%s" $c.name $c.target ($perm | replace "." "-") | trunc 63 | trimSuffix "-") | toJson }}
+            {{- end }}
+            {{- end }}
             {{- range $api := $xr.spec.apis }}
             {{- $client := printf "%s-client-%s" $name $api.audience | trunc 63 | trimSuffix "-" }}
             ---
@@ -100,6 +149,7 @@ spec:
                 clientId: {{ $api.audience | quote }}
                 name: {{ $api.audience | quote }}
                 enabled: true
+                fullScopeAllowed: false
                 accessType: CONFIDENTIAL
                 standardFlowEnabled: false
                 implicitFlowEnabled: false
@@ -142,6 +192,7 @@ spec:
                 includedClientAudience: {{ $target | quote }}
                 addToAccessToken: true
                 addToIdToken: false
+            {{- template "callScope" (dict "name" $name "client" $client "caller" $api.audience "target" $target "permsOf" $permsOf "pc" $pc "realmRef" $realmRef) }}
             {{- end }}
             {{- end }}
             {{- $redirects := default (dict) $xr.spec.redirects }}
@@ -168,6 +219,7 @@ spec:
                 clientId: {{ $app.client | quote }}
                 name: {{ $app.client | quote }}
                 enabled: true
+                fullScopeAllowed: false
                 accessType: {{ if $web }}CONFIDENTIAL{{ else }}PUBLIC{{ end }}
                 standardFlowEnabled: true
                 pkceCodeChallengeMethod: S256
@@ -196,6 +248,7 @@ spec:
                 includedClientAudience: {{ $target | quote }}
                 addToAccessToken: true
                 addToIdToken: false
+            {{- template "callScope" (dict "name" $name "client" $client "caller" $app.client "target" $target "permsOf" $permsOf "pc" $pc "realmRef" $realmRef) }}
             {{- end }}
             {{- end }}
             {{- range $r := $xr.spec.roles }}
